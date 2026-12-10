@@ -53,7 +53,33 @@ enum LyricsAlignment: String, CaseIterable, Identifiable {
     var id: String { rawValue }
     var title: String { rawValue.capitalized }
     var text: TextAlignment { switch self { case .left: .leading; case .center: .center; case .right: .trailing } }
+    var unitX: Double { switch self { case .left: 0; case .center: 0.5; case .right: 1 } }
     var horizontal: HorizontalAlignment { switch self { case .left: .leading; case .center: .center; case .right: .trailing } }
+}
+
+enum FontWeight: String, CaseIterable, Identifiable {
+    case regular, medium, semibold, bold, heavy
+    var id: String { rawValue }
+    var title: String { rawValue.capitalized }
+    var weight: Font.Weight {
+        switch self { case .regular: .regular; case .medium: .medium; case .semibold: .semibold; case .bold: .bold; case .heavy: .heavy }
+    }
+}
+
+enum BackgroundStyle: String, CaseIterable, Identifiable {
+    case solid, halo
+    var id: String { rawValue }
+    var title: String { self == .solid ? "Solid" : "Halo" }
+    /// "blob" was the halo's name during 0.1.1 development.
+    init?(saved: String?) { self.init(rawValue: saved == "blob" ? "halo" : saved ?? "") }
+}
+
+enum HaloColorSource: String, CaseIterable, Identifiable {
+    case album, preset, custom
+    var id: String { rawValue }
+    var title: String {
+        switch self { case .album: "From Album Art"; case .preset: "Preset"; case .custom: "Custom" }
+    }
 }
 
 struct ScreenInfo: Identifiable, Hashable {
@@ -97,6 +123,17 @@ final class AppSettings: ObservableObject {
     /// Width of the lyrics area at scale 1. Lines wrap inside it and align to its left, center or right.
     @Published var lyricsWidth: Double { didSet { d.set(lyricsWidth, forKey: "lyricsWidth") } }
     @Published var blurContext: Bool { didSet { d.set(blurContext, forKey: "blurContext") } }
+    /// Text drop shadow, in points at scale 1, and its color as "#RRGGBB" plus opacity.
+    @Published var shadowOn: Bool { didSet { d.set(shadowOn, forKey: "shadowOn") } }
+    @Published var shadowX: Double { didSet { d.set(shadowX, forKey: "shadowX") } }
+    @Published var shadowY: Double { didSet { d.set(shadowY, forKey: "shadowY") } }
+    @Published var shadowBlur: Double { didSet { d.set(shadowBlur, forKey: "shadowBlur") } }
+    @Published var shadowColor: String { didSet { d.set(shadowColor, forKey: "shadowColor") } }
+    @Published var shadowOpacity: Double { didSet { d.set(shadowOpacity, forKey: "shadowOpacity") } }
+    /// 1, 3 or 5 lyric lines on screen.
+    @Published var visibleLines: Int { didSet { d.set(visibleLines, forKey: "visibleLines") } }
+    /// Scroll lines up when the line changes (like Apple Music), or the old cross-fade.
+    @Published var scrollLines: Bool { didSet { d.set(scrollLines, forKey: "scrollLines") } }
     /// Blur radius for the previous and next lines, at scale 1.
     @Published var blurAmount: Double { didSet { d.set(blurAmount, forKey: "blurAmount") } }
     @Published var lyricsAlignment: LyricsAlignment { didSet { d.set(lyricsAlignment.rawValue, forKey: "lyricsAlignment") } }
@@ -106,6 +143,26 @@ final class AppSettings: ObservableObject {
     @Published var hideWhenIdle: Bool { didSet { d.set(hideWhenIdle, forKey: "hideWhenIdle") } }
     /// Seconds to wait after playback stops before hiding.
     @Published var hideDelay: Double { didSet { d.set(hideDelay, forKey: "hideDelay") } }
+    /// Font family for the lyrics; "" means the system font.
+    @Published var fontFamily: String { didSet { d.set(fontFamily, forKey: "fontFamily") } }
+    @Published var currentLineWeight: FontWeight { didSet { d.set(currentLineWeight.rawValue, forKey: "currentLineWeight") } }
+    @Published var backgroundStyle: BackgroundStyle { didSet { d.set(backgroundStyle.rawValue, forKey: "backgroundStyle") } }
+    @Published var haloOpacity: Double { didSet { d.set(haloOpacity, forKey: "haloOpacity") } }
+    /// Halo size as a multiple of the lyrics' size.
+    @Published var haloSize: Double { didSet { d.set(haloSize, forKey: "haloSize") } }
+    /// Halo blur radius at scale 1.
+    @Published var haloBlur: Double { didSet { d.set(haloBlur, forKey: "haloBlur") } }
+    /// 0 = still.
+    @Published var haloSpeed: Double { didSet { d.set(haloSpeed, forKey: "haloSpeed") } }
+    /// -1…1, 0 = unchanged.
+    @Published var haloBrightness: Double { didSet { d.set(haloBrightness, forKey: "haloBrightness") } }
+    /// 0.5…2, 1 = unchanged.
+    @Published var haloContrast: Double { didSet { d.set(haloContrast, forKey: "haloContrast") } }
+    @Published var haloColorSource: HaloColorSource { didSet { d.set(haloColorSource.rawValue, forKey: "haloColorSource") } }
+    /// Palette.Preset id. Also used when a track has no artwork.
+    @Published var haloPreset: String { didSet { d.set(haloPreset, forKey: "haloPreset") } }
+    /// Four colors as "#RRGGBB", used when haloColorSource is .custom.
+    @Published var haloCustomColors: [String] { didSet { d.set(haloCustomColors, forKey: "haloCustomColors") } }
     /// Shift lyrics earlier (+) or later (-) in seconds.
     @Published var lyricsOffset: Double { didSet { d.set(lyricsOffset, forKey: "lyricsOffset") } }
 
@@ -116,9 +173,14 @@ final class AppSettings: ObservableObject {
         "showOverlay": true, "clickThrough": false,
         "displayID": 0, "posX": 0.5, "posY": 1.0,
         "scale": 1.0, "scaleAnchor": Anchor.center.rawValue, "lyricsWidth": 800.0, "fontSize": 28.0,
-        "lyricsAlignment": "center", "blurContext": false, "blurAmount": 3.0,
+        "lyricsAlignment": "center", "blurContext": false, "blurAmount": 3.0, "visibleLines": 3, "scrollLines": true,
+        "shadowOn": true, "shadowX": 0.0, "shadowY": 2.0, "shadowBlur": 6.0, "shadowColor": "#000000", "shadowOpacity": 0.6,
         "backgroundOpacity": 0.45, "widgetOpacity": 1.0,
-        "hideWhenIdle": true, "hideDelay": 5.0, "lyricsOffset": 0.3
+        "hideWhenIdle": true, "hideDelay": 5.0, "lyricsOffset": 0.3,
+        "fontFamily": "", "currentLineWeight": FontWeight.bold.rawValue,
+        "backgroundStyle": BackgroundStyle.solid.rawValue, "haloOpacity": 0.9, "haloSize": 1.6,
+        "haloBlur": 30.0, "haloSpeed": 1.0, "haloBrightness": 0.0, "haloContrast": 1.0,
+        "haloColorSource": HaloColorSource.album.rawValue, "haloCustomColors": Palette.fallbackHex, "haloPreset": "cottonCandy"
     ]
 
     let isFirstLaunch: Bool
@@ -146,6 +208,12 @@ final class AppSettings: ObservableObject {
         fontSize = d.double(forKey: "fontSize")
         lyricsWidth = d.double(forKey: "lyricsWidth")
         blurContext = d.bool(forKey: "blurContext")
+        visibleLines = [1, 3, 5].contains(d.integer(forKey: "visibleLines")) ? d.integer(forKey: "visibleLines") : 3
+        scrollLines = d.bool(forKey: "scrollLines")
+        shadowOn = d.bool(forKey: "shadowOn")
+        shadowX = d.double(forKey: "shadowX"); shadowY = d.double(forKey: "shadowY")
+        shadowBlur = d.double(forKey: "shadowBlur"); shadowOpacity = d.double(forKey: "shadowOpacity")
+        shadowColor = d.string(forKey: "shadowColor") ?? "#000000"
         blurAmount = d.double(forKey: "blurAmount")
         lyricsAlignment = LyricsAlignment(rawValue: d.string(forKey: "lyricsAlignment") ?? "") ?? .center
         backgroundOpacity = d.double(forKey: "backgroundOpacity")
@@ -153,6 +221,23 @@ final class AppSettings: ObservableObject {
         hideWhenIdle = d.bool(forKey: "hideWhenIdle")
         hideDelay = d.double(forKey: "hideDelay")
         lyricsOffset = d.double(forKey: "lyricsOffset")
+        fontFamily = d.string(forKey: "fontFamily") ?? ""
+        currentLineWeight = FontWeight(rawValue: d.string(forKey: "currentLineWeight") ?? "") ?? .bold
+        // Halo settings were saved as "blob…" during 0.1.1 development.
+        for k in ["Opacity", "Size", "Blur", "Speed"] where d.object(forKey: "halo" + k) == nil {
+            if let v = d.object(forKey: "blob" + k) { d.set(v, forKey: "halo" + k) }
+        }
+        backgroundStyle = BackgroundStyle(saved: d.string(forKey: "backgroundStyle")) ?? .solid
+        haloOpacity = d.double(forKey: "haloOpacity")
+        haloSize = d.double(forKey: "haloSize")
+        haloBlur = d.double(forKey: "haloBlur")
+        haloSpeed = d.double(forKey: "haloSpeed")
+        haloBrightness = d.double(forKey: "haloBrightness")
+        haloContrast = d.double(forKey: "haloContrast")
+        haloColorSource = HaloColorSource(rawValue: d.string(forKey: "haloColorSource") ?? "") ?? .album
+        haloPreset = d.string(forKey: "haloPreset") ?? "cottonCandy"
+        let custom = d.stringArray(forKey: "haloCustomColors") ?? []
+        haloCustomColors = custom.count == 4 ? custom : Palette.fallbackHex
         refreshLaunchAtLogin()
     }
 
@@ -163,7 +248,7 @@ final class AppSettings: ObservableObject {
         posY = a.y
     }
 
-    enum ResetGroup { case overlay, position, size, lyrics, behavior }
+    enum ResetGroup { case overlay, position, size, text, background, behavior }
 
     /// Puts one settings section back to its defaults (launch at login is left alone).
     func reset(_ section: ResetGroup) {
@@ -182,10 +267,21 @@ final class AppSettings: ObservableObject {
             onScaleChange = keep
             scaleAnchor = Anchor(rawValue: s("scaleAnchor")) ?? .center
             lyricsWidth = n("lyricsWidth"); fontSize = n("fontSize")
-        case .lyrics:
+        case .text:
+            fontFamily = s("fontFamily")
+            currentLineWeight = FontWeight(rawValue: s("currentLineWeight")) ?? .bold
             lyricsAlignment = LyricsAlignment(rawValue: s("lyricsAlignment")) ?? .center
             blurContext = b("blurContext"); blurAmount = n("blurAmount")
+            visibleLines = 3; scrollLines = b("scrollLines")
+            shadowOn = b("shadowOn"); shadowX = n("shadowX"); shadowY = n("shadowY"); shadowBlur = n("shadowBlur")
+            shadowColor = s("shadowColor"); shadowOpacity = n("shadowOpacity")
+        case .background:
             backgroundOpacity = n("backgroundOpacity"); widgetOpacity = n("widgetOpacity")
+            backgroundStyle = BackgroundStyle(rawValue: s("backgroundStyle")) ?? .solid
+            haloOpacity = n("haloOpacity"); haloSize = n("haloSize"); haloBlur = n("haloBlur")
+            haloSpeed = n("haloSpeed"); haloBrightness = n("haloBrightness"); haloContrast = n("haloContrast")
+            haloColorSource = HaloColorSource(rawValue: s("haloColorSource")) ?? .album
+            haloCustomColors = Palette.fallbackHex; haloPreset = s("haloPreset")
         case .behavior:
             hideWhenIdle = b("hideWhenIdle"); hideDelay = n("hideDelay"); lyricsOffset = n("lyricsOffset")
         }

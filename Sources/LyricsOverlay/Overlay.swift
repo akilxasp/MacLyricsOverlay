@@ -3,7 +3,9 @@ import Combine
 import SwiftUI
 
 /// Geometry shared between the SwiftUI view and the window controller.
-final class OverlayLayout: @unchecked Sendable {
+final class OverlayLayout: ObservableObject, @unchecked Sendable {
+    /// Published so the halo can pause while the overlay is hidden.
+    @Published var isShown = false
     /// Where the visible lyrics pill is, in the panel's top-left-origin coordinates.
     var pillFrame: CGRect = .zero
     var isDragging = false
@@ -146,6 +148,7 @@ final class OverlayWindowController: NSObject {
     private func setShown(_ show: Bool) {
         guard show != isShown else { return }
         isShown = show
+        layout.isShown = show
         if show {
             coverScreen()
             panel.orderFrontRegardless()
@@ -162,17 +165,13 @@ final class OverlayWindowController: NSObject {
     }
 }
 
-private struct PillFrameKey: PreferenceKey {
-    static let defaultValue: CGRect = .zero
-    static func reduce(value: inout CGRect, nextValue: () -> CGRect) { value = nextValue() }
-}
-
 struct OverlayView: View {
     @ObservedObject var model: LyricsModel
     @ObservedObject var settings: AppSettings
-    let layout: OverlayLayout
+    @ObservedObject var layout: OverlayLayout
     @State private var pillSize: CGSize = .zero
     @State private var dragStart: CGPoint?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         GeometryReader { geo in
@@ -187,9 +186,12 @@ struct OverlayView: View {
             let posY = settings.posY
 
             pill
-                .background(GeometryReader { p in
-                    Color.clear.preference(key: PillFrameKey.self, value: p.frame(in: .named("overlay")))
-                })
+                // Report where the pill is, for mouse hit-testing. (A PreferenceKey here stopped updating
+                // when built with the macOS 26+ SDK, so the pill never took clicks and couldn't be dragged.)
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("overlay")) } action: { frame in
+                    layout.pillFrame = frame
+                    pillSize = frame.size
+                }
                 .gesture(DragGesture(coordinateSpace: .named("overlay"))
                     .onChanged { g in
                         layout.isDragging = true
@@ -210,10 +212,6 @@ struct OverlayView: View {
                 .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
         }
         .coordinateSpace(name: "overlay")
-        .onPreferenceChange(PillFrameKey.self) { frame in
-            layout.pillFrame = frame
-            pillSize = frame.size
-        }
     }
 
     private var pill: some View {
@@ -222,35 +220,117 @@ struct OverlayView: View {
         return VStack(alignment: settings.lyricsAlignment.horizontal, spacing: size * 0.2) {
             if model.lines.isEmpty {
                 if let t = model.track {
-                    Text("\(t.title) · \(t.artist)").font(.system(size: size * 0.55, weight: .medium)).opacity(0.7)
+                    Text("\(t.title) · \(t.artist)").font(font(size * 0.55, .medium)).opacity(0.7)
                 }
-                Text(model.status).font(.system(size: size * 0.72, weight: .semibold))
+                Text(model.status).font(font(size * 0.72, .semibold))
             } else {
-                let blur = settings.blurContext ? settings.blurAmount * k : 0
-                line(offset: -1).font(.system(size: size * 0.57)).opacity(0.45).blur(radius: blur)
-                line(offset: 0).font(.system(size: size, weight: .bold))
-                line(offset: 1).font(.system(size: size * 0.57)).opacity(0.45).blur(radius: blur)
+                LyricColumn(model: model, settings: settings, size: size,
+                            blur: settings.blurContext ? settings.blurAmount * k : 0,
+                            scroll: settings.scrollLines && !reduceMotion)
             }
         }
         .foregroundStyle(.white)
         .multilineTextAlignment(settings.lyricsAlignment.text)
         .lineLimit(2)
-        .shadow(color: .black.opacity(0.6), radius: 3 * k)
+        .shadow(color: (Palette.color(hex: settings.shadowColor) ?? .black).opacity(settings.shadowOn ? settings.shadowOpacity : 0),
+                radius: settings.shadowBlur / 2 * k, x: settings.shadowX * k, y: settings.shadowY * k)
         .padding(.horizontal, 28 * k)
         .padding(.vertical, 14 * k)
-        .background(RoundedRectangle(cornerRadius: 18 * k).fill(Color.black.opacity(settings.backgroundOpacity)))
+        .background(pillBackground)
         .contentShape(RoundedRectangle(cornerRadius: 18 * k))
         .opacity(settings.widgetOpacity)
-        .animation(.easeInOut(duration: 0.25), value: model.currentIndex)
     }
 
-    private func line(offset: Int) -> some View {
+    private func font(_ size: Double, _ weight: Font.Weight = .regular) -> Font {
+        settings.fontFamily.isEmpty ? .system(size: size, weight: weight) : .custom(settings.fontFamily, size: size).weight(weight)
+    }
+
+    @ViewBuilder private var pillBackground: some View {
+        let k = settings.scale
+        if settings.backgroundStyle == .halo {
+            // Halo style has no pill: the halo sits right behind the text.
+            GeometryReader { g in
+                BlobBackground(palette: haloColors, speed: settings.haloSpeed, blur: settings.haloBlur * k,
+                               paused: !layout.isShown)
+                    // At least 35% as tall as it is wide, so wide lyrics still get a roundish halo.
+                    .frame(width: g.size.width * settings.haloSize,
+                           height: max(g.size.height, g.size.width * 0.35) * settings.haloSize)
+                    .position(x: g.size.width / 2, y: g.size.height / 2)
+                    .opacity(settings.haloOpacity)
+            }
+        } else {
+            RoundedRectangle(cornerRadius: 18 * k).fill(Color.black.opacity(settings.backgroundOpacity))
+        }
+    }
+
+    private var haloColors: [Color] {
+        let base: [Color]
+        switch settings.haloColorSource {
+        case .album: base = model.palette ?? Palette.preset(settings.haloPreset).colors
+        case .preset: base = Palette.preset(settings.haloPreset).colors
+        case .custom: base = settings.haloCustomColors.compactMap(Palette.color(hex:))
+        }
+        return Palette.adjust(base, brightness: settings.haloBrightness, contrast: settings.haloContrast)
+    }
+
+}
+
+/// The lyric lines. Every row is laid out once at the current line's font and only moved, scaled,
+/// dimmed and blurred (GPU work) when the line changes, so text never re-wraps mid-animation.
+/// The column has a fixed height, so the pill or halo doesn't resize either.
+private struct LyricColumn: View {
+    @ObservedObject var model: LyricsModel
+    @ObservedObject var settings: AppSettings
+    let size: Double
+    let blur: Double
+    let scroll: Bool
+    @State private var heights: [Int: CGFloat] = [:]
+    @State private var oneLine: CGFloat = 0
+
+    private let small = 0.6          // scale of the other lines
+
+    var body: some View {
         let base = model.currentIndex ?? -1
-        let i = base + offset
-        let text = model.lines.indices.contains(i) ? model.lines[i].text : ""
-        return Text(text.isEmpty ? (offset == 0 ? "♪" : " ") : text)
-            .id(i)
-            .transition(.opacity)
+        let r = settings.visibleLines / 2
+        let one = oneLine > 0 ? oneLine : size * 1.2
+        let gap = size * 0.3
+        let rest = one * small + gap                       // a context line's slot
+        let pad = rest * 0.6                               // fade-out margin above and below
+        let height = 2 * one + 2 * Double(r) * rest + 2 * pad  // room for a current line wrapped to 2 lines
+        let ax = settings.lyricsAlignment.unitX
+        let h = { (i: Int) in heights[i] ?? one }
+        let curTop = pad + Double(r) * rest + (2 * one - h(base)) / 2
+
+        ZStack(alignment: Alignment(horizontal: settings.lyricsAlignment.horizontal, vertical: .top)) {
+            // Measures one line of text for the fixed height.
+            Text("Ag").hidden()
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { oneLine = $0 }
+            ForEach(base - r - 1...base + r + 1, id: \.self) { i in
+                let d = i - base
+                let y: Double = d == 0 ? curTop
+                    : d > 0 ? curTop + h(base) + gap + (base + 1..<i).reduce(0) { $0 + h($1) * small + gap }
+                    : curTop - (i..<base).reduce(0) { $0 + h($1) * small + gap }
+                let text = model.lines.indices.contains(i) ? model.lines[i].text : ""
+                Text(text.isEmpty ? (d == 0 ? "♪" : " ") : text)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: Alignment(horizontal: settings.lyricsAlignment.horizontal, vertical: .top))
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { heights[i] = $0 }
+                    .scaleEffect(d == 0 ? 1 : small, anchor: UnitPoint(x: ax, y: 0))
+                    .opacity(d == 0 ? 1 : abs(d) == 1 ? 0.5 : abs(d) <= r ? 0.25 : 0)
+                    .blur(radius: d == 0 ? 0 : blur)
+                    .offset(y: y)
+                    .id(scroll ? "\(i)" : "\(i)@\(d)")      // Fade: rows are replaced, not moved
+                    .transition(.opacity)
+            }
+        }
+        .font(settings.fontFamily.isEmpty ? .system(size: size, weight: settings.currentLineWeight.weight)
+              : .custom(settings.fontFamily, size: size).weight(settings.currentLineWeight.weight))
+        .frame(height: height, alignment: .top)
+        // Rows scrolling in and out fade at the edges instead of being cut.
+        .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: pad / height),
+                                     .init(color: .black, location: 1 - pad / height), .init(color: .clear, location: 1)],
+                             startPoint: .top, endPoint: .bottom))
+        .animation(scroll ? .spring(response: 0.5, dampingFraction: 0.86) : .easeInOut(duration: 0.25), value: base)
     }
 }
 

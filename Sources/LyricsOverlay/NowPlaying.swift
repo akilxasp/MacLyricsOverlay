@@ -40,7 +40,24 @@ final class NowPlayingReader {
         end tell
         """)
 
+    private lazy var musicArtScript = NSAppleScript(source: "tell application \"Music\" to get data of artwork 1 of current track")
+    private lazy var spotifyArtScript = NSAppleScript(source: "tell application \"Spotify\" to get artwork url of current track")
+
     private(set) var lastError: String?
+
+    enum Artwork { case data(Data), url(URL) }
+
+    /// Artwork of the current track: image data from Music, an image URL from Spotify.
+    func artwork(source: String) -> Artwork? {
+        var err: NSDictionary?
+        if source == "Music" {
+            guard let d = musicArtScript?.executeAndReturnError(&err), err == nil, !d.data.isEmpty else { return nil }
+            return .data(d.data)
+        }
+        guard let s = spotifyArtScript?.executeAndReturnError(&err).stringValue, err == nil,
+              let url = URL(string: s), url.scheme == "https" else { return nil }
+        return .url(url)
+    }
 
     func read() -> PlaybackState? {
         var states: [PlaybackState] = []

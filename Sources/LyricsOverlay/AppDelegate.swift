@@ -9,6 +9,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var statusItem: NSStatusItem!
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        FontLibrary.registerAll()
         overlay = OverlayWindowController(model: model, settings: settings)
         settingsWindow = SettingsWindowController(settings: settings, model: model)
         setupStatusItem()
@@ -36,16 +37,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
 
-        let now = NSMenuItem(title: model.track.map { "\($0.title) — \($0.artist)" } ?? "Nothing playing",
-                             action: nil, keyEquivalent: "")
+        let now = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+        now.attributedTitle = nowPlayingTitle()
         now.isEnabled = false
+        if let t = model.track { now.toolTip = "\(t.title) — \(t.artist)" }
         menu.addItem(now)
         menu.addItem(.separator())
 
         menu.addItem(item("Show Lyrics", #selector(toggleShow), on: settings.showOverlay, key: "l"))
         menu.addItem(item("Draggable", #selector(setDraggable), on: !settings.clickThrough))
         menu.addItem(item("Click-Through", #selector(setClickThrough), on: settings.clickThrough))
-        menu.addItem(item("Only Show While Playing", #selector(toggleHideWhenIdle), on: settings.hideWhenIdle))
+        menu.addItem(item("Hide When Idle", #selector(toggleHideWhenIdle), on: settings.hideWhenIdle))
 
         let display = NSMenu()
         display.addItem(item("Main Display", #selector(pickDisplay(_:)), on: settings.displayID == 0, tag: 0))
@@ -79,7 +81,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(item("Reload Lyrics", #selector(reload), key: "r"))
         menu.addItem(item("Settings…", #selector(openSettings), key: ","))
         menu.addItem(.separator())
-        menu.addItem(NSMenuItem(title: "Quit Lyrics Overlay", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
+        menu.addItem(NSMenuItem(title: "Quit", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
+    }
+
+    /// Track title (semibold) over artist (small, secondary), each cut to fit 150 pt so the menu stays about as narrow as its other items.
+    private func nowPlayingTitle() -> NSAttributedString {
+        let titleFont = NSFont.menuFont(ofSize: 0)
+        let semibold = NSFont.systemFont(ofSize: titleFont.pointSize, weight: .semibold)
+        guard let t = model.track else {
+            return NSAttributedString(string: "Nothing playing", attributes: [.font: titleFont])
+        }
+        let small = NSFont.menuFont(ofSize: NSFont.smallSystemFontSize)
+        let out = NSMutableAttributedString(string: Self.fit(t.title, font: semibold), attributes: [.font: semibold])
+        if !t.artist.isEmpty {
+            out.append(NSAttributedString(string: "\n" + Self.fit(t.artist, font: small),
+                                          attributes: [.font: small, .foregroundColor: NSColor.secondaryLabelColor]))
+        }
+        return out
+    }
+
+    /// Shortens `s` at a word boundary (or mid-word if one word is too long) until it fits `width`.
+    static func fit(_ s: String, font: NSFont, width: CGFloat = 150) -> String {
+        func w(_ x: String) -> CGFloat { NSAttributedString(string: x, attributes: [.font: font]).size().width }
+        guard w(s) > width else { return s }
+        var words = s.split(separator: " ").map(String.init)
+        while words.count > 1 && w(words.joined(separator: " ") + "…") > width { words.removeLast() }
+        var cut = words.joined(separator: " ").trimmingCharacters(in: .punctuationCharacters.union(.whitespaces))
+        while cut.count > 1 && w(cut + "…") > width { cut.removeLast() }
+        return cut + "…"
     }
 
     private func item(_ title: String, _ action: Selector, on: Bool? = nil, key: String = "", tag: Int = 0) -> NSMenuItem {

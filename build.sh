@@ -25,6 +25,10 @@ APP="build/Lyrics Overlay.app"
 rm -rf "$APP" build/LyricsOverlay.app
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/LyricsOverlay"
+# SwiftPM stamps the binary with "built with SDK 13.0", and macOS then runs it in the old-style
+# compatibility mode. Record the real SDK so macOS 26+ uses its current (Liquid Glass) design.
+SDKVER=$(xcrun --show-sdk-version)
+vtool -set-build-version macos 13.0 "$SDKVER" -replace -output "$APP/Contents/MacOS/LyricsOverlay" "$APP/Contents/MacOS/LyricsOverlay"
 cp Resources/Info.plist "$APP/Contents/"
 cp Resources/AppIcon.icns "$APP/Contents/Resources/"
 printf "APPL????" > "$APP/Contents/PkgInfo"
