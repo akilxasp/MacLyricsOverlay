@@ -1,20 +1,33 @@
-# Lyrics Overlay (prototype)
+# Lyrics Overlay
 
-Floating, always-on-top lyrics for the track playing in Apple Music (Spotify as fallback) on macOS 13+.
+Floating, always-on-top synced lyrics for the track playing in Apple Music (Spotify as fallback) on macOS 13+.
 
-## Build and run
-1. Needs Xcode or Command Line Tools (`xcode-select --install`).
-2. `./build.sh`
-3. `open build/LyricsOverlay.app`
-4. First run: macOS asks to let Lyrics Overlay control "Music". Click OK.
-   (If denied: System Settings > Privacy & Security > Automation.)
+## Build and install
+Needs Xcode or Command Line Tools (`xcode-select --install`).
+
+```bash
+./build.sh                  # build/Lyrics Overlay.app (universal: Apple silicon + Intel)
+./build.sh --install        # also quit the running copy, copy to /Applications and open it
+./build.sh --dmg            # also make build/LyricsOverlay-<version>.dmg and .zip
+```
+
+- Signing: uses a "Developer ID Application" certificate from your keychain if there is one (hardened runtime + timestamp), otherwise signs ad-hoc. An ad-hoc build runs on this Mac; on another Mac, right-click > Open the first time.
+- First run: macOS asks to let Lyrics Overlay control "Music". Click OK.
+  (If denied: System Settings > Privacy & Security > Automation.)
+- Launch at Login works from /Applications.
+- App icon: `Resources/AppIcon.icns`, drawn by `swift scripts/make_icon.swift` (only needed to change it).
+- Version: `CFBundleShortVersionString` in `Resources/Info.plist`.
 
 ## Use
-- Menu bar icon (music note): show/hide, click-through lock, reload lyrics, quit.
-- Drag the overlay to move it. Position is remembered.
+- **Settings window**: opens on first launch, from the menu bar (Settings…, ⌘,) or by opening the app again.
+- **Menu bar** (music note): show/hide, draggable or click-through, only show while playing, display, position presets, opacity, scale, launch at login, reload lyrics, quit.
+- **Position**: 3×3 presets plus horizontal and vertical sliders, on any display. Or drag the lyrics (Draggable mode).
+- **Size and look**: scale with a "scale from" anchor, lyrics width, font size, left/center/right alignment, blur for previous and next lines, background and overall opacity.
+- **Behavior**: hide after music stops (with a delay), launch at login, lyrics timing offset.
 
 ## How it works
-- `NowPlaying.swift`: AppleScript polls Music/Spotify once a second (only if already running). Position is interpolated every 0.1 s between polls.
-- `Lyrics.swift`: synced lyrics from LRCLIB (free, no key). Exact match by title/artist/album/duration, then a looser search. LRC parser.
-- `LyricsModel.swift`: state + current line. `offset` (0.3 s) nudges timing.
-- `Overlay.swift`: borderless NSPanel on all Spaces and over full-screen apps; previous, current (highlighted) and next line.
+- `NowPlaying.swift`: AppleScript polls Music/Spotify once a second (only if already running). Position is interpolated every 0.1 s.
+- `Lyrics.swift`: synced lyrics from LRCLIB (free, no key) plus an LRC parser.
+- `Settings.swift`: all settings, stored in UserDefaults; launch at login via SMAppService.
+- `Overlay.swift`: borderless NSPanel on all Spaces and over full-screen apps; placement, fade in/out.
+- `SettingsWindow.swift`: the app window. `AppDelegate.swift`: menu bar.

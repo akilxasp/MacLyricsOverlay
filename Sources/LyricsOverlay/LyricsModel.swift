@@ -8,9 +8,9 @@ final class LyricsModel: ObservableObject {
     @Published private(set) var currentIndex: Int?
     @Published private(set) var status: String = "Waiting for Music…"
 
-    /// Shift lyrics earlier (+) or later (-) if they feel out of sync.
-    var offset: Double = 0.3
+    @Published private(set) var isPlaying = false
 
+    private let settings: AppSettings
     private let reader = NowPlayingReader()
     private let service = LyricsService()
     private var pollTimer: Timer?
@@ -20,7 +20,10 @@ final class LyricsModel: ObservableObject {
     // Last known position, used to interpolate between polls.
     private var basePosition: Double = 0
     private var baseDate = Date()
-    private var isPlaying = false
+
+    init(settings: AppSettings) {
+        self.settings = settings
+    }
 
     func start() {
         poll()
@@ -44,12 +47,12 @@ final class LyricsModel: ObservableObject {
         guard let state = reader.read() else {
             if track != nil { track = nil; lines = []; currentIndex = nil }
             status = reader.lastError.map { "Can't read player: \($0)" } ?? "Nothing playing"
-            isPlaying = false
+            if isPlaying { isPlaying = false }
             return
         }
         basePosition = state.position
         baseDate = Date()
-        isPlaying = state.isPlaying
+        if isPlaying != state.isPlaying { isPlaying = state.isPlaying }
         if state.track != track {
             track = state.track
             load(state.track)
@@ -76,7 +79,7 @@ final class LyricsModel: ObservableObject {
 
     private func tick() {
         guard !lines.isEmpty else { return }
-        let now = basePosition + (isPlaying ? Date().timeIntervalSince(baseDate) : 0) + offset
+        let now = basePosition + (isPlaying ? Date().timeIntervalSince(baseDate) : 0) + settings.lyricsOffset
         let idx = lines.lastIndex { $0.time <= now }
         if idx != currentIndex { currentIndex = idx }
     }
