@@ -1,0 +1,81 @@
+import AppKit
+
+struct Track: Equatable {
+    let id: String
+    let title: String
+    let artist: String
+    let album: String
+    let duration: Double   // seconds
+    let source: String     // "Music" or "Spotify"
+}
+
+struct PlaybackState {
+    let track: Track
+    let position: Double   // seconds
+    let isPlaying: Bool
+}
+
+/// Reads now-playing info via AppleScript. Only talks to players that are already
+/// running, so it never launches Music or Spotify by itself.
+@MainActor
+final class NowPlayingReader {
+    private static let musicBundle = "com.apple.Music"
+    private static let spotifyBundle = "com.spotify.client"
+
+    private lazy var musicScript = NSAppleScript(source: """
+        tell application "Music"
+            set ps to player state as string
+            if ps is not "playing" and ps is not "paused" then return {"stopped"}
+            set t to current track
+            return {ps, name of t, artist of t, album of t, duration of t, player position, persistent ID of t}
+        end tell
+        """)
+
+    private lazy var spotifyScript = NSAppleScript(source: """
+        tell application "Spotify"
+            set ps to player state as string
+            if ps is not "playing" and ps is not "paused" then return {"stopped"}
+            set t to current track
+            return {ps, name of t, artist of t, album of t, (duration of t) / 1000, player position, id of t}
+        end tell
+        """)
+
+    private(set) var lastError: String?
+
+    func read() -> PlaybackState? {
+        var states: [PlaybackState] = []
+        if isRunning(Self.musicBundle), let s = run(musicScript, source: "Music") { states.append(s) }
+        if isRunning(Self.spotifyBundle), let s = run(spotifyScript, source: "Spotify") { states.append(s) }
+        // Prefer whatever is actually playing; Apple Music wins ties.
+        return states.first(where: { $0.isPlaying }) ?? states.first
+    }
+
+    private func isRunning(_ bundleID: String) -> Bool {
+        !NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).isEmpty
+    }
+
+    private func run(_ script: NSAppleScript?, source: String) -> PlaybackState? {
+        guard let script else { return nil }
+        var err: NSDictionary?
+        let result = script.executeAndReturnError(&err)
+        if let err {
+            lastError = (err[NSAppleScript.errorMessage] as? String) ?? "AppleScript error"
+            return nil
+        }
+        lastError = nil
+        guard result.numberOfItems >= 7,
+              let state = result.atIndex(1)?.stringValue,
+              let title = result.atIndex(2)?.stringValue else { return nil }
+        let track = Track(
+            id: result.atIndex(7)?.stringValue ?? "\(source):\(title)",
+            title: title,
+            artist: result.atIndex(3)?.stringValue ?? "",
+            album: result.atIndex(4)?.stringValue ?? "",
+            duration: result.atIndex(5)?.doubleValue ?? 0,
+            source: source
+        )
+        return PlaybackState(track: track,
+                             position: result.atIndex(6)?.doubleValue ?? 0,
+                             isPlaying: state == "playing")
+    }
+}
