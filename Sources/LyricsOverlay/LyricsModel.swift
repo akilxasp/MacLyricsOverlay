@@ -26,6 +26,10 @@ final class LyricsModel: ObservableObject {
     private var paletteCache: [String: [Color]] = [:]
     /// The track the running artwork search is for.
     private var artKey: String?
+    /// The track the current lyrics (or lyrics search) are for. nil means "look them up".
+    private var lyricsKey: String?
+    /// When the current track first showed up, to stop waiting for a duration that never comes (radio).
+    private var trackSeen = Date()
 
     // Last known position, used to interpolate between polls.
     private var basePosition: Double = 0
@@ -37,12 +41,15 @@ final class LyricsModel: ObservableObject {
 
     func start() {
         poll()
-        pollTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.poll() }
-        }
-        tickTimer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.tick() }
-        }
+        pollTimer = Self.commonTimer(1.0) { [weak self] in self?.poll() }
+        tickTimer = Self.commonTimer(0.1) { [weak self] in self?.tick() }
+    }
+
+    /// A main run loop timer that also fires while a slider is dragged or a menu is open.
+    static func commonTimer(_ interval: TimeInterval, _ fire: @escaping @MainActor () -> Void) -> Timer {
+        let t = Timer(timeInterval: interval, repeats: true) { _ in MainActor.assumeIsolated { fire() } }
+        RunLoop.main.add(t, forMode: .common)
+        return t
     }
 
     /// Reloads the lyrics and the album colors of the current track.
@@ -59,7 +66,7 @@ final class LyricsModel: ObservableObject {
 
     private func poll() {
         guard let state = reader.read() else {
-            if track != nil { track = nil; lines = []; currentIndex = nil }
+            if track != nil { track = nil; lines = []; currentIndex = nil; lyricsKey = nil; loadTask?.cancel() }
             status = reader.lastError.map { "Can't read player: \($0)" } ?? "Nothing playing"
             if isPlaying { isPlaying = false }
             return
@@ -68,8 +75,18 @@ final class LyricsModel: ObservableObject {
         baseDate = Date()
         let resumed = state.isPlaying && !isPlaying
         if isPlaying != state.isPlaying { isPlaying = state.isPlaying }
-        if state.track != track {
-            track = state.track
+        if state.track.artKey != track?.artKey {
+            trackSeen = Date()
+            loadTask?.cancel()
+            lyricsKey = nil
+            lines = []
+            currentIndex = nil
+            status = "Finding lyrics…"
+        }
+        if state.track != track { track = state.track }
+        // A streamed track's duration starts at 0 and fills in a moment later. Searching with 0 picks
+        // the shortest version's lyrics, so wait for it (but not forever: radio never gets one).
+        if state.track.artKey != lyricsKey, state.track.duration > 0 || Date().timeIntervalSince(trackSeen) > 3 {
             load(state.track)
         }
         // Only a different track restarts the search (not, say, a streamed track's duration filling in).
@@ -80,17 +97,24 @@ final class LyricsModel: ObservableObject {
 
     private func load(_ t: Track) {
         loadTask?.cancel()
+        let key = t.artKey
+        lyricsKey = key
         lines = []
         currentIndex = nil
         status = "Finding lyrics…"
         loadTask = Task {
             let result = await service.lyrics(for: t)
-            guard !Task.isCancelled, t == self.track else { return }
+            guard !Task.isCancelled, key == self.track?.artKey else { return }
             switch result {
             case .synced(let l): lines = l; status = ""
             case .plain: status = "Only unsynced lyrics found"
             case .instrumental: status = "♪ Instrumental ♪"
             case .notFound: status = "No lyrics found"
+            case .failed:
+                status = "Can't reach LRCLIB, retrying…"
+                try? await Task.sleep(nanoseconds: 10_000_000_000)
+                // The next poll looks the lyrics up again.
+                if !Task.isCancelled, lyricsKey == key { lyricsKey = nil }
             }
             tick()
         }
