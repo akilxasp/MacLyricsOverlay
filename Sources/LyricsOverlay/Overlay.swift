@@ -247,16 +247,24 @@ struct OverlayView: View {
 
     @ViewBuilder private var pillBackground: some View {
         let k = settings.scale
-        if settings.backgroundStyle == .halo {
-            // Halo style has no pill: the halo sits right behind the text.
+        if settings.backgroundStyle.isGlow {
+            // Halo styles have no pill: the halo sits right behind the text.
             GeometryReader { g in
-                BlobBackground(palette: haloColors, speed: settings.haloSpeed, blur: settings.haloBlur * k,
-                               paused: !layout.isShown)
-                    // At least 35% as tall as it is wide, so wide lyrics still get a roundish halo.
-                    .frame(width: g.size.width * settings.haloSize,
-                           height: max(g.size.height, g.size.width * 0.35) * settings.haloSize)
-                    .position(x: g.size.width / 2, y: g.size.height / 2)
-                    .opacity(settings.haloOpacity)
+                Group {
+                    if settings.backgroundStyle == .ascii {
+                        GlyphHaloBackground(palette: haloColors, speed: settings.haloSpeed, blur: settings.haloBlur * k,
+                                            cell: settings.fontSize * k * 0.6 * settings.asciiGlyphSize,
+                                            paused: !layout.isShown)
+                    } else {
+                        BlobBackground(palette: haloColors, speed: settings.haloSpeed, blur: settings.haloBlur * k,
+                                       paused: !layout.isShown)
+                    }
+                }
+                // At least 35% as tall as it is wide, so wide lyrics still get a roundish halo.
+                .frame(width: g.size.width * settings.haloSize,
+                       height: max(g.size.height, g.size.width * 0.35) * settings.haloSize)
+                .position(x: g.size.width / 2, y: g.size.height / 2)
+                .opacity(settings.haloOpacity)
             }
         } else {
             RoundedRectangle(cornerRadius: 18 * k).fill(Color.black.opacity(settings.backgroundOpacity))
