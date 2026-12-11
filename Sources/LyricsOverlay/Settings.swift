@@ -67,9 +67,13 @@ enum FontWeight: String, CaseIterable, Identifiable {
 }
 
 enum BackgroundStyle: String, CaseIterable, Identifiable {
-    case solid, halo
+    case solid, halo, ascii
     var id: String { rawValue }
-    var title: String { self == .solid ? "Solid" : "Halo" }
+    var title: String {
+        switch self { case .solid: "Solid"; case .halo: "Halo"; case .ascii: "ASCII" }
+    }
+    /// Halo and ASCII are both glows behind the lyrics and share the Halo settings.
+    var isGlow: Bool { self != .solid }
     /// "blob" was the halo's name during 0.1.1 development.
     init?(saved: String?) { self.init(rawValue: saved == "blob" ? "halo" : saved ?? "") }
 }
@@ -152,6 +156,8 @@ final class AppSettings: ObservableObject {
     @Published var haloSize: Double { didSet { d.set(haloSize, forKey: "haloSize") } }
     /// Halo blur radius at scale 1.
     @Published var haloBlur: Double { didSet { d.set(haloBlur, forKey: "haloBlur") } }
+    /// ASCII style: glyph grid size as a multiple of the default (which follows the font size).
+    @Published var asciiGlyphSize: Double { didSet { d.set(asciiGlyphSize, forKey: "asciiGlyphSize") } }
     /// 0 = still.
     @Published var haloSpeed: Double { didSet { d.set(haloSpeed, forKey: "haloSpeed") } }
     /// -1…1, 0 = unchanged.
@@ -179,7 +185,7 @@ final class AppSettings: ObservableObject {
         "hideWhenIdle": true, "hideDelay": 5.0, "lyricsOffset": 0.3,
         "fontFamily": "", "currentLineWeight": FontWeight.bold.rawValue,
         "backgroundStyle": BackgroundStyle.solid.rawValue, "haloOpacity": 0.9, "haloSize": 1.6,
-        "haloBlur": 30.0, "haloSpeed": 1.0, "haloBrightness": 0.0, "haloContrast": 1.0,
+        "haloBlur": 30.0, "asciiGlyphSize": 1.0, "haloSpeed": 1.0, "haloBrightness": 0.0, "haloContrast": 1.0,
         "haloColorSource": HaloColorSource.album.rawValue, "haloCustomColors": Palette.fallbackHex, "haloPreset": "cottonCandy"
     ]
 
@@ -231,6 +237,7 @@ final class AppSettings: ObservableObject {
         haloOpacity = d.double(forKey: "haloOpacity")
         haloSize = d.double(forKey: "haloSize")
         haloBlur = d.double(forKey: "haloBlur")
+        asciiGlyphSize = d.double(forKey: "asciiGlyphSize")
         haloSpeed = d.double(forKey: "haloSpeed")
         haloBrightness = d.double(forKey: "haloBrightness")
         haloContrast = d.double(forKey: "haloContrast")
@@ -279,6 +286,7 @@ final class AppSettings: ObservableObject {
             backgroundOpacity = n("backgroundOpacity"); widgetOpacity = n("widgetOpacity")
             backgroundStyle = BackgroundStyle(rawValue: s("backgroundStyle")) ?? .solid
             haloOpacity = n("haloOpacity"); haloSize = n("haloSize"); haloBlur = n("haloBlur")
+            asciiGlyphSize = n("asciiGlyphSize")
             haloSpeed = n("haloSpeed"); haloBrightness = n("haloBrightness"); haloContrast = n("haloContrast")
             haloColorSource = HaloColorSource(rawValue: s("haloColorSource")) ?? .album
             haloCustomColors = Palette.fallbackHex; haloPreset = s("haloPreset")

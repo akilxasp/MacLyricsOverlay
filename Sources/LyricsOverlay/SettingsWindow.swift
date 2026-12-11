@@ -429,7 +429,8 @@ private struct BackgroundPane: View {
     @ObservedObject var model: LyricsModel
 
     var body: some View {
-        let halo = settings.backgroundStyle == .halo
+        let halo = settings.backgroundStyle.isGlow
+        let ascii = settings.backgroundStyle == .ascii
         Form {
             ResettableSection("Background", onReset: { settings.reset(.background) }) {
                 Picker("Style", selection: $settings.backgroundStyle) {
@@ -489,12 +490,18 @@ private struct BackgroundPane: View {
                     SliderRow(title: "Size", value: $settings.haloSize, range: 1...3, step: 0.1,
                               format: { String(format: "%.1f×", $0) })
                     SliderRow(title: "Blur", value: $settings.haloBlur, range: 0...80, step: 1, format: { "\(Int($0))" })
+                    if ascii {
+                        SliderRow(title: "Glyph size", value: $settings.asciiGlyphSize, range: 0.5...2, step: 0.05,
+                                  format: { String(format: "%.2f×", $0) })
+                    }
                     SliderRow(title: "Animation speed", value: $settings.haloSpeed, range: 0...3, step: 0.1,
                               format: { $0 == 0 ? "Still" : String(format: "%.1f×", $0) })
                 } header: {
-                    Text("Halo")
+                    Text(ascii ? "ASCII Halo" : "Halo")
                 } footer: {
-                    Text("A soft glow behind the lyrics. Colors are darkened when needed so white text stays readable. When a track has no artwork, the selected preset is used.")
+                    Text(ascii
+                         ? "The halo drawn as a grid of glowing glyphs: squares where it's brightest, then plus signs, bars and dots toward the edge. Blur softens the faint glow behind the grid. When a track has no artwork, the selected preset is used."
+                         : "A soft glow behind the lyrics. Colors are darkened when needed so white text stays readable. When a track has no artwork, the selected preset is used.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
