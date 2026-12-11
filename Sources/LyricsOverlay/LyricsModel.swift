@@ -21,9 +21,11 @@ final class LyricsModel: ObservableObject {
     private var tickTimer: Timer?
     private var loadTask: Task<Void, Never>?
     private var artTask: Task<Void, Never>?
-    private var paletteCache: [String: [Color]?] = [:]
-    /// Artwork tries for the current track; 0 when it's settled.
-    private var artAttempts = 0
+    /// Palettes from real artwork only, keyed by Track.artKey. Misses are never cached, so a track
+    /// whose art failed once gets another chance the next time it plays.
+    private var paletteCache: [String: [Color]] = [:]
+    /// The track the running artwork search is for.
+    private var artKey: String?
 
     // Last known position, used to interpolate between polls.
     private var basePosition: Double = 0
@@ -43,8 +45,12 @@ final class LyricsModel: ObservableObject {
         }
     }
 
+    /// Reloads the lyrics and the album colors of the current track.
     func reloadLyrics() {
         guard let track else { return }
+        ArtLog.write("reload requested for \(track.artKey)")
+        paletteCache[track.artKey] = nil
+        loadArtwork(track)
         Task {
             await service.clearCache(for: track)
             load(track)
@@ -60,14 +66,15 @@ final class LyricsModel: ObservableObject {
         }
         basePosition = state.position
         baseDate = Date()
+        let resumed = state.isPlaying && !isPlaying
         if isPlaying != state.isPlaying { isPlaying = state.isPlaying }
         if state.track != track {
             track = state.track
             load(state.track)
-            artAttempts = 0
+        }
+        // Only a different track restarts the search (not, say, a streamed track's duration filling in).
+        if state.track.artKey != artKey || (resumed && artTask == nil && paletteCache[state.track.artKey] == nil) {
             loadArtwork(state.track)
-        } else if artAttempts > 0, artTask == nil {
-            loadArtwork(state.track)    // still looking for this track's artwork
         }
     }
 
@@ -89,37 +96,69 @@ final class LyricsModel: ObservableObject {
         }
     }
 
-    /// Streamed tracks often have no artwork for the first second or two, so this retries on the next
-    /// polls, then asks the iTunes Search API, and only then falls back to the default palette.
-    /// The palette only changes once real colors are found (no flash of the default colors).
+    /// Music's artwork first, retried with backoff while the track plays (library tracks can take a moment;
+    /// streamed ones never have any), then the iTunes Search API. Network errors are retried too.
+    /// The palette only changes once real colors are found (no flash of the default colors), and the
+    /// default palette is used only when nothing turns up. Each search is tied to its track: a slow one
+    /// for a skipped track is cancelled and can never overwrite the new track's colors.
     private func loadArtwork(_ t: Track) {
         artTask?.cancel()
-        if let hit = paletteCache[t.id] { palette = hit; artAttempts = 0; artTask = nil; return }   // hit may be nil = no art
-        artAttempts += 1
-        let attempt = artAttempts
-        let art = reader.artwork(source: t.source)
-        artTask = Task {
-            var data: Data?
-            switch art {
-            case .data(let d): data = d
-            case .url(let u): data = try? await URLSession.shared.data(from: u).0
-            case nil: break
+        artTask = nil
+        let key = t.artKey
+        artKey = key
+        if let hit = paletteCache[key] {
+            ArtLog.write("track \(key) | \(t.album) | \(t.source): cache hit")
+            palette = hit
+            return
+        }
+        ArtLog.write("track \(key) | \(t.album) | \(t.source)")
+        artTask = Task { [weak self] in
+            let start = Date()
+            var itunesDone = false
+            for (i, delay) in [0, 0.5, 1, 2, 4, 8].enumerated() {
+                if delay > 0 { try? await Task.sleep(nanoseconds: UInt64(delay * 1e9)) }
+                guard let self, !Task.isCancelled, self.artKey == key else { return }
+                let t0 = Date()
+                let (art, note) = self.reader.artwork(source: t.source)
+                var data: Data?, from = t.source
+                switch art {
+                case .data(let d): data = d
+                case .url(let u): data = try? await URLSession.shared.data(from: u).0
+                case nil: break
+                }
+                ArtLog.write("  try \(i + 1) player: \(data.map { "\($0.count) bytes" } ?? note) (\(Self.ms(t0)))")
+                // Streamed Music tracks never have artwork, so go to iTunes at once; otherwise give
+                // the player a second or so first.
+                if data == nil, !itunesDone, note == "no artwork" || i >= 2 {
+                    let t1 = Date()
+                    switch await ArtworkSearch.find(artist: t.artist, album: t.album, title: t.title) {
+                    case .found(let d, let why): data = d; from = "iTunes"; itunesDone = true
+                        ArtLog.write("  itunes match: \(why) (\(Self.ms(t1)))")
+                    case .notFound: itunesDone = true; ArtLog.write("  itunes: no match (\(Self.ms(t1)))")
+                    case .failed(let e): ArtLog.write("  itunes failed, will retry: \(e)")
+                    }
+                }
+                guard !Task.isCancelled, self.artKey == key else {
+                    ArtLog.write("  dropped stale result for \(key)")
+                    return
+                }
+                if let p = data.flatMap(NSImage.init(data:)).flatMap({ Palette.extract(from: $0) }) {
+                    ArtLog.write("  palette from \(from) after \(Self.ms(start))")
+                    self.paletteCache[key] = p
+                    self.palette = p
+                    self.artTask = nil
+                    return
+                }
+                if data != nil { ArtLog.write("  image unreadable") }
             }
-            let lastTry = attempt >= 4
-            if data == nil, lastTry { data = await ArtworkSearch.find(artist: t.artist, album: t.album, title: t.title) }
-            guard !Task.isCancelled, t == self.track else { return }
-            artTask = nil
-            if let p = data.flatMap(NSImage.init(data:)).flatMap({ Palette.extract(from: $0) }) {
-                paletteCache[t.id] = p
-                palette = p
-                artAttempts = 0
-            } else if lastTry {
-                paletteCache[t.id] = .some(nil)
-                palette = nil
-                artAttempts = 0
-            }
+            guard let self, !Task.isCancelled, self.artKey == key else { return }
+            ArtLog.write("  palette fallback (no artwork found, not cached) after \(Self.ms(start))")
+            self.palette = nil
+            self.artTask = nil
         }
     }
+
+    private static func ms(_ d: Date) -> String { "\(Int(Date().timeIntervalSince(d) * 1000)) ms" }
 
     private func tick() {
         guard !lines.isEmpty else { return }

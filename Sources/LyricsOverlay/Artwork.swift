@@ -181,39 +181,175 @@ enum Palette {
     }
 }
 
-/// Finds album art on the iTunes Search API, for tracks where the player gives none
-/// (some streamed Apple Music tracks).
-enum ArtworkSearch {
-    private struct Response: Decodable {
-        struct Album: Decodable { let artistName: String?; let collectionName: String?; let artworkUrl100: String? }
-        let results: [Album]
-    }
+/// Appends to ~/Library/Logs/LyricsOverlay/artwork.log, for diagnosing missing album colors.
+/// Kept small: at 1 MB the log moves to artwork.log.1 (replacing the older one).
+enum ArtLog {
+    static let url = FileManager.default.homeDirectoryForCurrentUser
+        .appendingPathComponent("Library/Logs/LyricsOverlay/artwork.log")
+    private static let queue = DispatchQueue(label: "ArtLog")
+    private static let stamp: DateFormatter = {
+        let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd HH:mm:ss.SSS"; return f
+    }()
 
-    /// Searches songs ("artist title") first, which finds albums far more reliably than an album
-    /// search, then albums ("artist album"). The result must match both the album and the artist.
-    static func find(artist: String, album: String, title: String) async -> Data? {
-        guard !album.isEmpty else { return nil }
-        for (term, entity) in [("\(artist) \(title)", "song"), ("\(artist) \(album)", "album")] {
-            var c = URLComponents(string: "https://itunes.apple.com/search")!
-            c.queryItems = [.init(name: "term", value: term), .init(name: "entity", value: entity),
-                            .init(name: "limit", value: "15")]
-            guard let url = c.url, let (data, _) = try? await URLSession.shared.data(from: url),
-                  let res = try? JSONDecoder().decode(Response.self, from: data) else { continue }
-            guard let best = res.results.max(by: { score($0, artist, album) < score($1, artist, album) }),
-                  score(best, artist, album) > 0, let small = best.artworkUrl100,
-                  let big = URL(string: small.replacingOccurrences(of: "100x100", with: "600x600")) else { continue }
-            return try? await URLSession.shared.data(from: big).0
+    static func write(_ msg: String) {
+        let line = "\(stamp.string(from: Date())) \(msg)\n"
+        queue.async {
+            let fm = FileManager.default
+            try? fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            if let size = (try? fm.attributesOfItem(atPath: url.path))?[.size] as? Int, size > 1_000_000 {
+                let old = url.appendingPathExtension("1")
+                try? fm.removeItem(at: old)
+                try? fm.moveItem(at: url, to: old)
+            }
+            if let h = try? FileHandle(forWritingTo: url) {
+                h.seekToEndOfFile(); h.write(Data(line.utf8)); try? h.close()
+            } else {
+                try? Data(line.utf8).write(to: url)
+            }
         }
-        return nil
+    }
+}
+
+/// Finds album art on the iTunes Search API, for tracks where the player gives none
+/// (streamed Apple Music tracks never expose artwork to AppleScript).
+enum ArtworkSearch {
+    enum Result { case found(Data, String), notFound, failed(String) }
+
+    private struct Response: Decodable { let results: [Item] }
+    private struct Item: Decodable {
+        let wrapperType: String?
+        let artistId: Int?
+        let artistName: String?
+        let collectionName: String?
+        let trackName: String?
+        let artworkUrl100: String?
     }
 
-    /// 0 unless both the album and the artist match; higher for exact matches.
-    private static func score(_ r: Response.Album, _ artist: String, _ album: String) -> Int {
-        let a = album.lowercased(), ar = artist.lowercased()
-        let name = r.collectionName?.lowercased() ?? "", by = r.artistName?.lowercased() ?? ""
-        let albumScore = name == a ? 3 : (!name.isEmpty && (name.contains(a) || a.contains(name))) ? 1 : 0
-        let artistScore = by == ar ? 2 : (!by.isEmpty && !ar.isEmpty && (by.contains(ar) || ar.contains(by))) ? 1 : 0
-        return albumScore > 0 && artistScore > 0 ? albumScore + artistScore : 0
+    /// The Mac's region (e.g. "in"): the storefront to search first, since some tracks only exist there.
+    static var country: String { (Locale.current.region?.identifier ?? "US").lowercased() }
+
+    /// Tries, in order: a song search (primary artist + title), an album search (primary artist + album),
+    /// then the artist's albums by name. Each runs in the Mac's storefront, and in the US one too if
+    /// that's different. `.failed` means a network error (worth retrying); `.notFound` means no match.
+    static func find(artist: String, album: String, title: String) async -> Result {
+        let ar = primaryArtist(artist), tt = normalize(title), al = normalize(album)
+        guard !ar.isEmpty else { return .notFound }
+        let stores = country == "us" ? ["us"] : [country, "us"]
+        var networkError: String?
+        for cc in stores {
+            var steps: [(String, [URLQueryItem])] = []
+            if !tt.isEmpty { steps.append(("song", [.init(name: "term", value: "\(ar) \(tt)"), .init(name: "entity", value: "song")])) }
+            if !al.isEmpty { steps.append(("album", [.init(name: "term", value: "\(ar) \(al)"), .init(name: "entity", value: "album")])) }
+            for (kind, q) in steps {
+                switch await search(q + [.init(name: "country", value: cc), .init(name: "limit", value: "25")]) {
+                case .failure(let e): networkError = e.description
+                case .success(let items):
+                    ArtLog.write("  itunes \(cc) \(kind) \"\(q[0].value ?? "")\": \(items.count) results; top: "
+                                 + items.prefix(4).map { "\($0.artistName ?? "") / \($0.collectionName ?? "") / \($0.trackName ?? "")" }.joined(separator: " | "))
+                    if let (item, why) = best(items, ar, al, tt), let d = await image(item) {
+                        return .found(d, "\(cc) \(kind) \(why): \(item.artistName ?? "") / \(item.collectionName ?? "")")
+                    }
+                }
+            }
+            // The artist's own albums, matched by album name only (finds albums that search terms miss).
+            if !al.isEmpty, case .success(let artists) = await search([.init(name: "term", value: ar), .init(name: "entity", value: "musicArtist"),
+                                                                      .init(name: "country", value: cc), .init(name: "limit", value: "5")]),
+               let id = artists.first(where: { primaryArtist($0.artistName ?? "") == ar })?.artistId {
+                if case .success(let albums) = await lookup(id: id, country: cc) {
+                    ArtLog.write("  itunes \(cc) artist \(id): \(albums.count) albums")
+                    if let (item, why) = best(albums, ar, al, ""), let d = await image(item) {
+                        return .found(d, "\(cc) artist-lookup \(why): \(item.collectionName ?? "")")
+                    }
+                }
+            }
+        }
+        return networkError.map { .failed($0) } ?? .notFound
+    }
+
+    /// The best candidate whose primary artist matches, and whose album (or, failing that, song title)
+    /// matches exactly or shares most of its words.
+    private static func best(_ items: [Item], _ ar: String, _ al: String, _ tt: String) -> (Item, String)? {
+        var top: (Item, String, Double)?
+        for it in items where it.artworkUrl100 != nil {
+            let by = primaryArtist(it.artistName ?? "")
+            guard by == ar || overlap(by, ar) >= 0.67 else { continue }
+            let name = normalize(it.collectionName ?? "")
+            var s = 0.0, why = ""
+            if !al.isEmpty && name == al { s = 3; why = "album exact" }
+            else if !al.isEmpty && overlap(name, al) >= 0.6 { s = 2 + overlap(name, al) / 2; why = "album fuzzy" }
+            else if !tt.isEmpty && normalize(it.trackName ?? "") == tt { s = 1.5; why = "song exact" }
+            else if !tt.isEmpty && overlap(normalize(it.trackName ?? ""), tt) >= 0.75 { s = 1; why = "song fuzzy" }
+            if by == ar { s += 0.5 }
+            if s > 0.5, s > (top?.2 ?? 0) { top = (it, why, s) }
+        }
+        return top.map { ($0.0, $0.1) }
+    }
+
+    /// Lowercased, accents folded, "&" as "and", without "(feat. …)", "[Explicit]", "(Deluxe…)",
+    /// "(… Remaster…)", "- Single", "- EP" and punctuation.
+    static func normalize(_ s: String) -> String {
+        var t = s.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: nil)
+        t = t.replacingOccurrences(of: "[’‘`]", with: "'", options: .regularExpression)
+        t = t.replacingOccurrences(of: #"\s+-\s+(single|ep)\s*$"#, with: "", options: .regularExpression)
+        let tags = #"feat\.|ft\.|featuring|with |explicit|clean|deluxe|remaster|edition|version|bonus|expanded|anniversary"#
+        t = t.replacingOccurrences(of: #"[\(\[][^\)\]]*(\#(tags))[^\)\]]*[\)\]]"#, with: " ", options: .regularExpression)
+        t = t.replacingOccurrences(of: #"\s+-\s+[^-]*(remaster|single version|radio edit|mono|stereo)[^-]*$"#, with: "", options: .regularExpression)
+        t = t.replacingOccurrences(of: "&", with: " and ").replacingOccurrences(of: "'", with: "")
+        t = t.replacingOccurrences(of: #"[^\p{L}\p{N}]+"#, with: " ", options: .regularExpression)
+        return t.trimmingCharacters(in: .whitespaces)
+    }
+
+    /// The first credited artist: "A, B & C" and "A feat. B" give "a".
+    static func primaryArtist(_ s: String) -> String {
+        let first = s.replacingOccurrences(of: #"\s*(,|&|\bfeat\.|\bft\.|\bfeaturing\b|\bwith\b| x | and | vs\.? ).*$"#,
+                                           with: "", options: [.regularExpression, .caseInsensitive])
+        return normalize(first.isEmpty ? s : first)
+    }
+
+    /// Shared words over the larger word count (0…1).
+    static func overlap(_ a: String, _ b: String) -> Double {
+        let x = Set(a.split(separator: " ")), y = Set(b.split(separator: " "))
+        guard !x.isEmpty, !y.isEmpty else { return 0 }
+        return Double(x.intersection(y).count) / Double(max(x.count, y.count))
+    }
+
+    private static let session: URLSession = {
+        let c = URLSessionConfiguration.default
+        c.timeoutIntervalForRequest = 8
+        return URLSession(configuration: c)
+    }()
+
+    private static func search(_ q: [URLQueryItem]) async -> Swift.Result<[Item], Error2> {
+        var c = URLComponents(string: "https://itunes.apple.com/search")!
+        c.queryItems = q
+        return await get(c.url!)
+    }
+
+    private static func lookup(id: Int, country: String) async -> Swift.Result<[Item], Error2> {
+        var c = URLComponents(string: "https://itunes.apple.com/lookup")!
+        c.queryItems = [.init(name: "id", value: String(id)), .init(name: "entity", value: "album"),
+                        .init(name: "country", value: country), .init(name: "limit", value: "200")]
+        return await get(c.url!).map { $0.filter { $0.wrapperType == "collection" } }
+    }
+
+    struct Error2: Error, CustomStringConvertible { let description: String }
+
+    private static func get(_ url: URL) async -> Swift.Result<[Item], Error2> {
+        do {
+            let (data, resp) = try await session.data(from: url)
+            let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+            guard code == 200 else { ArtLog.write("  itunes HTTP \(code)"); return .failure(Error2(description: "HTTP \(code)")) }
+            return .success((try? JSONDecoder().decode(Response.self, from: data))?.results ?? [])
+        } catch {
+            ArtLog.write("  itunes error: \(error.localizedDescription)")
+            return .failure(Error2(description: error.localizedDescription))
+        }
+    }
+
+    private static func image(_ item: Item) async -> Data? {
+        guard let small = item.artworkUrl100,
+              let big = URL(string: small.replacingOccurrences(of: "100x100", with: "600x600")) else { return nil }
+        return try? await session.data(from: big).0
     }
 }
 

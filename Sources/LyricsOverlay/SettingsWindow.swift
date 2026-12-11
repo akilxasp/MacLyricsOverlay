@@ -154,7 +154,7 @@ private struct NowPlayingPane: View {
                 LabeledContent("Album colors") {
                     if let p = model.palette { PaletteSwatches(colors: p) } else { Text("No artwork").foregroundStyle(.secondary) }
                 }
-                Button("Reload Lyrics") { model.reloadLyrics() }.secondaryButton()
+                Button("Reload Lyrics & Colors") { model.reloadLyrics() }.secondaryButton()
             }
         }
         .formStyle(.grouped)

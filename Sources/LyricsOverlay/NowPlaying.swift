@@ -7,6 +7,10 @@ struct Track: Equatable {
     let album: String
     let duration: Double   // seconds
     let source: String     // "Music" or "Spotify"
+
+    /// Identifies the track for its artwork. Persistent IDs of streamed tracks are generated per play
+    /// queue, so title and artist are part of it too, in case an ID is ever reused.
+    var artKey: String { "\(source):\(id):\(title):\(artist)" }
 }
 
 struct PlaybackState {
@@ -47,16 +51,28 @@ final class NowPlayingReader {
 
     enum Artwork { case data(Data), url(URL) }
 
-    /// Artwork of the current track: image data from Music, an image URL from Spotify.
-    func artwork(source: String) -> Artwork? {
+    private lazy var musicArtCountScript = NSAppleScript(source: "tell application \"Music\" to get count of artworks of current track")
+
+    /// Artwork of the current track: image data from Music, an image URL from Spotify. Without one,
+    /// a note on why: "no artwork" means the track has none at all (streamed Music tracks, radio).
+    func artwork(source: String) -> (Artwork?, String) {
         var err: NSDictionary?
         if source == "Music" {
-            guard let d = musicArtScript?.executeAndReturnError(&err), err == nil, !d.data.isEmpty else { return nil }
-            return .data(d.data)
+            let n = musicArtCountScript?.executeAndReturnError(&err).int32Value ?? 0
+            if err != nil { return (nil, "error: \(Self.message(err))") }
+            if n == 0 { return (nil, "no artwork") }
+            guard let d = musicArtScript?.executeAndReturnError(&err), err == nil else { return (nil, "error: \(Self.message(err))") }
+            guard d.descriptorType != typeNull, !d.data.isEmpty else { return (nil, "empty data") }
+            return (.data(d.data), "")
         }
-        guard let s = spotifyArtScript?.executeAndReturnError(&err).stringValue, err == nil,
-              let url = URL(string: s), url.scheme == "https" else { return nil }
-        return .url(url)
+        let s = spotifyArtScript?.executeAndReturnError(&err).stringValue
+        if err != nil { return (nil, "error: \(Self.message(err))") }
+        guard let s, let url = URL(string: s), url.scheme == "https" else { return (nil, "no artwork") }
+        return (.url(url), "")
+    }
+
+    private static func message(_ err: NSDictionary?) -> String {
+        (err?[NSAppleScript.errorMessage] as? String) ?? "AppleScript error"
     }
 
     func read() -> PlaybackState? {

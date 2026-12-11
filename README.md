@@ -20,7 +20,7 @@ Needs Xcode or Command Line Tools (`xcode-select --install`).
 
 ## Use
 - **Settings window**: opens on first launch, from the menu bar (Settings…, ⌘,) or by opening the app again.
-- **Menu bar** (music note): show/hide, draggable or click-through, only show while playing, display, position presets, opacity, scale, launch at login, reload lyrics, quit.
+- **Menu bar** (music note): show/hide, draggable or click-through, only show while playing, display, position presets, opacity, scale, launch at login, reload lyrics & colors, quit.
 - **Position**: 3×3 presets plus horizontal and vertical sliders, on any display. Or drag the lyrics (Draggable mode).
 - **Size and look**: scale with a "scale from" anchor, lyrics width, font size, left/center/right alignment, 1, 3 or 5 visible lines that scroll (or fade) between lines, blur for the other lines, text shadow, background and overall opacity.
 - **Fonts**: any installed font, or import .ttf/.otf/.ttc files (used by this app only); weight of the current line.

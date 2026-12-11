@@ -78,7 +78,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         menu.addItem(.separator())
         menu.addItem(item("Launch at Login", #selector(toggleLaunchAtLogin), on: settings.launchAtLogin))
-        menu.addItem(item("Reload Lyrics", #selector(reload), key: "r"))
+        menu.addItem(item("Reload Lyrics & Colors", #selector(reload), key: "r"))
         menu.addItem(item("Settings…", #selector(openSettings), key: ","))
         menu.addItem(.separator())
         menu.addItem(NSMenuItem(title: "Quit", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
