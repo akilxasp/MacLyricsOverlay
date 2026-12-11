@@ -43,7 +43,7 @@ final class OverlayWindowController: NSObject {
         panel.hidesOnDeactivate = false
         panel.ignoresMouseEvents = true
         panel.alphaValue = 0
-        panel.contentView = OverlayHostingView(rootView: OverlayView(model: model, settings: settings, layout: layout))
+        panel.contentView = OverlayHostingView(rootView: OverlayRoot(model: model, settings: settings, layout: layout))
 
         settings.onScaleChange = { [weak self] old, new in self?.keepScaleAnchor(old: old, new: new) }
 
@@ -163,27 +163,70 @@ final class OverlayWindowController: NSObject {
     }
 }
 
-struct OverlayView: View {
+/// What the lyrics view shows: the synced lines and the current one, or a status message.
+/// The overlay fills it from the player; the settings preview can fill it with demo lines.
+struct LyricsContent: Equatable {
+    var lines: [LyricLine]
+    var currentIndex: Int?
+    /// "Title · Artist", shown above the status while there are no lines.
+    var trackLine: String?
+    var status: String
+
+    @MainActor init(model: LyricsModel) {
+        lines = model.lines
+        currentIndex = model.currentIndex
+        trackLine = model.track.map { "\($0.title) · \($0.artist)" }
+        status = model.status
+    }
+
+    init(lines: [LyricLine], currentIndex: Int?, trackLine: String? = nil, status: String = "") {
+        self.lines = lines
+        self.currentIndex = currentIndex
+        self.trackLine = trackLine
+        self.status = status
+    }
+}
+
+/// The floating overlay's content view: observes the player and hands its lyrics to OverlayView.
+struct OverlayRoot: View {
     @ObservedObject var model: LyricsModel
     @ObservedObject var settings: AppSettings
     @ObservedObject var layout: OverlayLayout
+
+    var body: some View {
+        OverlayView(settings: settings, layout: layout, content: LyricsContent(model: model),
+                    albumPalette: model.palette, draggable: !settings.clickThrough, haloPaused: !layout.isShown)
+    }
+}
+
+/// The lyrics placed on a display-sized area at the saved position, draggable to move them.
+/// Used by the overlay panel (fit 1) and by the settings' mini screen (fit < 1: the whole display drawn smaller).
+struct OverlayView: View {
+    @ObservedObject var settings: AppSettings
+    @ObservedObject var layout: OverlayLayout
+    let content: LyricsContent
+    let albumPalette: [Color]?
+    /// Drawing size relative to the real screen: 1 for the overlay itself.
+    var fit: Double = 1
+    let draggable: Bool
+    let haloPaused: Bool
     @State private var pillSize: CGSize = .zero
     @State private var dragStart: CGPoint?
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         GeometryReader { geo in
-            let inset = OverlayLayout.inset
+            let inset = OverlayLayout.inset * fit
             let areaW = geo.size.width - 2 * inset
             let areaH = geo.size.height - 2 * inset
-            let boxW = min(settings.lyricsWidth * settings.scale, areaW)
+            let boxW = min(settings.lyricsWidth * settings.scale * fit, areaW)
             let freeW = max(0, areaW - boxW)
             let freeH = max(0, areaH - pillSize.height)
             let x = inset + settings.posX * freeW
             let y = inset + settings.posY * freeH
             let posY = settings.posY
 
-            pill
+            LyricsPill(settings: settings, content: content, albumPalette: albumPalette,
+                       scale: settings.scale * fit, haloPaused: haloPaused)
                 // Report where the pill is, for mouse hit-testing. (A PreferenceKey here stopped updating
                 // when built with the macOS 26+ SDK, so the pill never took clicks and couldn't be dragged.)
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("overlay")) } action: { frame in
@@ -201,7 +244,7 @@ struct OverlayView: View {
                     .onEnded { _ in
                         dragStart = nil
                         layout.isDragging = false
-                    }, including: settings.clickThrough ? .none : .all)
+                    }, including: draggable ? .all : .none)
                 .frame(width: boxW, alignment: Alignment(horizontal: settings.lyricsAlignment.horizontal, vertical: .top))
                 // Place by the pill's live size (not a measured value from the last frame),
                 // so it can never start outside the screen.
@@ -211,18 +254,32 @@ struct OverlayView: View {
         }
         .coordinateSpace(name: "overlay")
     }
+}
 
-    private var pill: some View {
-        let k = settings.scale
-        let size = settings.fontSize * k
+/// The lyrics themselves with their Solid or Halo background, text style, shadow and opacity.
+/// The one place the overlay's look is defined: the overlay and every settings preview draw this view.
+/// `scale` is the full drawing scale (the Scale setting, times the preview's fit).
+struct LyricsPill: View {
+    @ObservedObject var settings: AppSettings
+    let content: LyricsContent
+    let albumPalette: [Color]?
+    let scale: Double
+    let haloPaused: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let k: Double = scale
+        let size: Double = settings.fontSize * k
+        let shadowColor: Color = (Palette.color(hex: settings.shadowColor) ?? .black)
+            .opacity(settings.shadowOn ? settings.shadowOpacity : 0)
         return VStack(alignment: settings.lyricsAlignment.horizontal, spacing: size * 0.2) {
-            if model.lines.isEmpty {
-                if let t = model.track {
-                    Text("\(t.title) · \(t.artist)").font(font(size * 0.55, .medium)).opacity(0.7)
+            if content.lines.isEmpty {
+                if let t = content.trackLine {
+                    Text(t).font(font(size * 0.55, .medium)).opacity(0.7)
                 }
-                Text(model.status).font(font(size * 0.72, .semibold))
+                Text(content.status).font(font(size * 0.72, .semibold))
             } else {
-                LyricColumn(model: model, settings: settings, size: size,
+                LyricColumn(settings: settings, lines: content.lines, currentIndex: content.currentIndex, size: size,
                             blur: settings.blurContext ? settings.blurAmount * k : 0,
                             scroll: settings.scrollLines && !reduceMotion)
             }
@@ -230,11 +287,10 @@ struct OverlayView: View {
         .foregroundStyle(.white)
         .multilineTextAlignment(settings.lyricsAlignment.text)
         .lineLimit(2)
-        .shadow(color: (Palette.color(hex: settings.shadowColor) ?? .black).opacity(settings.shadowOn ? settings.shadowOpacity : 0),
-                radius: settings.shadowBlur / 2 * k, x: settings.shadowX * k, y: settings.shadowY * k)
+        .shadow(color: shadowColor, radius: settings.shadowBlur / 2 * k, x: settings.shadowX * k, y: settings.shadowY * k)
         .padding(.horizontal, 28 * k)
         .padding(.vertical, 14 * k)
-        .background(pillBackground)
+        .background(background)
         .contentShape(RoundedRectangle(cornerRadius: 18 * k))
         .opacity(settings.widgetOpacity)
     }
@@ -243,13 +299,13 @@ struct OverlayView: View {
         settings.fontFamily.isEmpty ? .system(size: size, weight: weight) : .custom(settings.fontFamily, size: size).weight(weight)
     }
 
-    @ViewBuilder private var pillBackground: some View {
-        let k = settings.scale
+    @ViewBuilder private var background: some View {
+        let k = scale
         if settings.backgroundStyle == .halo {
             // Halo style has no pill: the halo sits right behind the text.
             GeometryReader { g in
-                BlobBackground(palette: haloColors, speed: settings.haloSpeed, blur: settings.haloBlur * k,
-                               paused: !layout.isShown)
+                BlobBackground(palette: settings.haloColors(album: albumPalette), speed: settings.haloSpeed,
+                               blur: settings.haloBlur * k, paused: haloPaused)
                     // At least 35% as tall as it is wide, so wide lyrics still get a roundish halo.
                     .frame(width: g.size.width * settings.haloSize,
                            height: max(g.size.height, g.size.width * 0.35) * settings.haloSize)
@@ -260,25 +316,15 @@ struct OverlayView: View {
             RoundedRectangle(cornerRadius: 18 * k).fill(Color.black.opacity(settings.backgroundOpacity))
         }
     }
-
-    private var haloColors: [Color] {
-        let base: [Color]
-        switch settings.haloColorSource {
-        case .album: base = model.palette ?? Palette.preset(settings.haloPreset).colors
-        case .preset: base = Palette.preset(settings.haloPreset).colors
-        case .custom: base = settings.haloCustomColors.compactMap(Palette.color(hex:))
-        }
-        return Palette.adjust(base, brightness: settings.haloBrightness, contrast: settings.haloContrast)
-    }
-
 }
 
 /// The lyric lines. Every row is laid out once at the current line's font and only moved, scaled,
 /// dimmed and blurred (GPU work) when the line changes, so text never re-wraps mid-animation.
 /// The column has a fixed height, so the pill or halo doesn't resize either.
 private struct LyricColumn: View {
-    @ObservedObject var model: LyricsModel
     @ObservedObject var settings: AppSettings
+    let lines: [LyricLine]
+    let currentIndex: Int?
     let size: Double
     let blur: Double
     let scroll: Bool
@@ -288,7 +334,7 @@ private struct LyricColumn: View {
     private let small = 0.6          // scale of the other lines
 
     var body: some View {
-        let base = model.currentIndex ?? -1
+        let base = currentIndex ?? -1
         let r = settings.visibleLines / 2
         let one = oneLine > 0 ? oneLine : size * 1.2
         let gap = size * 0.3
@@ -308,7 +354,7 @@ private struct LyricColumn: View {
                 let y: Double = d == 0 ? curTop
                     : d > 0 ? curTop + h(base) + gap + (base + 1..<i).reduce(0) { $0 + h($1) * small + gap }
                     : curTop - (i..<base).reduce(0) { $0 + h($1) * small + gap }
-                let text = model.lines.indices.contains(i) ? model.lines[i].text : ""
+                let text = lines.indices.contains(i) ? lines[i].text : ""
                 Text(text.isEmpty ? (d == 0 ? "♪" : " ") : text)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: Alignment(horizontal: settings.lyricsAlignment.horizontal, vertical: .top))

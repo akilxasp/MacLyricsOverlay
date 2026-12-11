@@ -7,6 +7,9 @@ final class SettingsWindowController {
     private var window: NSWindow?
     private let settings: AppSettings
     private let model: LyricsModel
+    /// Lets the previews pause while the window is closed, minimized or covered.
+    private let activity = PreviewActivity()
+    private var observers: [NSObjectProtocol] = []
 
     init(settings: AppSettings, model: LyricsModel) {
         self.settings = settings
@@ -22,7 +25,7 @@ final class SettingsWindowController {
             sidebar.minimumThickness = 180
             sidebar.maximumThickness = 240
             sidebar.canCollapse = false
-            let detail = NSHostingController(rootView: SettingsDetail(settings: settings, model: model) { [weak self] title in
+            let detail = NSHostingController(rootView: SettingsDetail(settings: settings, model: model, activity: activity) { [weak self] title in
                 self?.window?.title = title
             })
             detail.sizingOptions = [.minSize]
@@ -35,15 +38,24 @@ final class SettingsWindowController {
             w.toolbarStyle = .unified
             w.isReleasedWhenClosed = false
             w.title = (UserDefaults.standard.string(forKey: "settingsPane").flatMap(SettingsPane.init) ?? .nowPlaying).title
-            w.contentMinSize = NSSize(width: 640, height: 440)
-            w.setContentSize(NSSize(width: 720, height: 560))
+            w.contentMinSize = NSSize(width: 660, height: 560)
+            w.setContentSize(NSSize(width: 760, height: 680))
             w.setFrameAutosaveName("LyricsOverlaySettingsWindow")   // new name: the old one-column frame was 500×760
             if !w.setFrameUsingName("LyricsOverlaySettingsWindow") { w.center() }
             window = w
+            let nc = NotificationCenter.default
+            let activity = activity
+            observers.append(nc.addObserver(forName: NSWindow.didChangeOcclusionStateNotification, object: w, queue: .main) { _ in
+                MainActor.assumeIsolated { activity.isVisible = w.isVisible && w.occlusionState.contains(.visible) }
+            })
+            observers.append(nc.addObserver(forName: NSWindow.willCloseNotification, object: w, queue: .main) { _ in
+                MainActor.assumeIsolated { activity.isVisible = false }
+            })
         }
         settings.refreshLaunchAtLogin()
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
+        activity.isVisible = true
     }
 }
 
@@ -115,12 +127,16 @@ struct SettingsSidebar: View {
 struct SettingsDetail: View {
     @ObservedObject var settings: AppSettings
     @ObservedObject var model: LyricsModel
+    let activity: PreviewActivity
     let setTitle: (String) -> Void
     @AppStorage("settingsPane") private var pane: SettingsPane = .nowPlaying
 
     var body: some View {
         detail
-            .frame(minWidth: 440, minHeight: 440)
+            .environmentObject(settings)
+            .environmentObject(model)
+            .environmentObject(activity)
+            .frame(minWidth: 460, minHeight: 500)
             .onAppear { setTitle(pane.title) }
             .onChange(of: pane) { setTitle($0.title) }
     }
@@ -146,6 +162,7 @@ private struct NowPlayingPane: View {
     @ObservedObject var model: LyricsModel
 
     var body: some View {
+        WithPreview(.lyrics) {
         Form {
             Section {
                 LabeledContent("Track", value: model.track.map { "\($0.title) — \($0.artist)" } ?? "Nothing playing")
@@ -158,6 +175,7 @@ private struct NowPlayingPane: View {
             }
         }
         .formStyle(.grouped)
+        }
     }
 }
 
@@ -165,6 +183,7 @@ private struct OverlayPane: View {
     @ObservedObject var settings: AppSettings
 
     var body: some View {
+        WithPreview(.overlay) {
         Form {
             ResettableSection("Overlay", onReset: { settings.reset(.overlay) }) {
                 Toggle("Show lyrics overlay", isOn: $settings.showOverlay)
@@ -180,6 +199,7 @@ private struct OverlayPane: View {
             }
         }
         .formStyle(.grouped)
+        }
     }
 }
 
@@ -188,6 +208,7 @@ private struct PositionPane: View {
     @State private var screens: [ScreenInfo] = []
 
     var body: some View {
+        WithPreview(.position) {
         Form {
             ResettableSection("Position", onReset: { settings.reset(.position) }) {
                 Picker("Display", selection: $settings.displayID) {
@@ -210,6 +231,7 @@ private struct PositionPane: View {
             }
         }
         .formStyle(.grouped)
+        }
         .onAppear { screens = ScreenInfo.all() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)) { _ in
             screens = ScreenInfo.all()
@@ -221,6 +243,7 @@ private struct SizePane: View {
     @ObservedObject var settings: AppSettings
 
     var body: some View {
+        WithPreview(.lyrics) {
         Form {
             ResettableSection("Size", onReset: { settings.reset(.size) }) {
                 SliderRow(title: "Scale", value: $settings.scale, range: 0.5...2, step: 0.05,
@@ -238,6 +261,7 @@ private struct SizePane: View {
             }
         }
         .formStyle(.grouped)
+        }
     }
 }
 
@@ -249,6 +273,7 @@ private struct TextPane: View {
     @State private var fontError: String?
 
     var body: some View {
+        WithPreview(.lyrics) {
         Form {
             ResettableSection("Text", onReset: { settings.reset(.text) }) {
                 LabeledContent("Font") {
@@ -349,6 +374,7 @@ private struct TextPane: View {
             }
         }
         .formStyle(.grouped)
+        }
     }
 
     private func addFont() {
@@ -437,6 +463,7 @@ private struct BackgroundPane: View {
 
     var body: some View {
         let halo = settings.backgroundStyle == .halo
+        WithPreview(.lyrics) {
         Form {
             ResettableSection("Background", onReset: { settings.reset(.background) }) {
                 Picker("Style", selection: $settings.backgroundStyle) {
@@ -507,6 +534,7 @@ private struct BackgroundPane: View {
             }
         }
         .formStyle(.grouped)
+        }
     }
 
     private func customColor(_ i: Int) -> Binding<Color> {
@@ -524,6 +552,7 @@ private struct BehaviorPane: View {
     @ObservedObject var settings: AppSettings
 
     var body: some View {
+        WithPreview(.behavior) {
         Form {
             ResettableSection("Behavior", onReset: { settings.reset(.behavior) }) {
                 Toggle("Only show while music is playing", isOn: $settings.hideWhenIdle)
@@ -540,6 +569,7 @@ private struct BehaviorPane: View {
             }
         }
         .formStyle(.grouped)
+        }
     }
 }
 

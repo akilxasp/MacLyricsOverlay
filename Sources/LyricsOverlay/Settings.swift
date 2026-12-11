@@ -294,3 +294,21 @@ final class AppSettings: ObservableObject {
         }
     }
 }
+
+extension AppSettings {
+    /// The palette the halo starts from: album colors, a preset or the custom colors.
+    func baseColors(album: [Color]?) -> [Color] {
+        let base: [Color]
+        switch haloColorSource {
+        case .album: base = album ?? Palette.preset(haloPreset).colors
+        case .preset: base = Palette.preset(haloPreset).colors
+        case .custom: base = haloCustomColors.compactMap(Palette.color(hex:))
+        }
+        return base.isEmpty ? Palette.preset(haloPreset).colors : base
+    }
+
+    /// The halo's colors after brightness and contrast.
+    func haloColors(album: [Color]?) -> [Color] {
+        Palette.adjust(baseColors(album: album), brightness: haloBrightness, contrast: haloContrast)
+    }
+}
