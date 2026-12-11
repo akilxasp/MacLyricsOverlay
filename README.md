@@ -13,6 +13,9 @@
 
 ### [⬇︎ Download for macOS](https://github.com/akilxasp/MacLyricsOverlay/releases/latest)
 
+<img src="docs/hero.gif" width="720" alt="Lyrics Overlay on the desktop, scrolling demo lyrics over a blue Halo glow taken from the album art of The Louvre by Lorde">
+<br><sub>Halo colors from <i>The Louvre</i> — Lorde. Lyric text is placeholder.</sub>
+
 </div>
 
 ---
@@ -60,6 +63,28 @@ Use any installed font or import your own. Set alignment, weight, size and a Fig
 ### 🎛 Stays out of your way
 Click-through mode, hide when idle, launch at login, and very low CPU use.
 
+</td>
+</tr>
+</table>
+
+---
+
+## Screenshots
+
+<p align="center">
+  <img src="docs/halo-presets.png" alt="Six Halo looks, each colored by a real album cover: Who Dat Boy by Tyler, The Creator; The Louvre by Lorde; Borderline by Tame Impala; Time to Pretend by MGMT; Innerbloom by RÜFÜS DU SOL; Kill Bill by SZA">
+  <br><sub>Halo colors pulled from each song's album art (or pick a built-in preset). Lyric text is placeholder.</sub>
+</p>
+
+<table>
+<tr>
+<td width="50%" align="center" valign="top">
+<img src="docs/solid.png" alt="Lyrics on the Solid rounded background while So I by Charli xcx plays"><br>
+<sub>Solid style, for a minimal look (<i>So I</i> — Charli xcx)</sub>
+</td>
+<td width="50%" align="center" valign="top">
+<img src="docs/settings.png" alt="The Settings window on the Background pane, showing the four album colors taken from The Louvre by Lorde"><br>
+<sub>Settings, with a sidebar and Reset to Defaults on every pane</sub>
 </td>
 </tr>
 </table>
