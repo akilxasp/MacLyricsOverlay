@@ -200,7 +200,7 @@ struct OverlayRoot: View {
 }
 
 /// The lyrics placed on a display-sized area at the saved position, draggable to move them.
-/// Used by the overlay panel (fit 1) and by the settings' mini screen (fit < 1: the whole display drawn smaller).
+/// `fit` draws the whole thing smaller than the real screen (1 for the overlay panel).
 struct OverlayView: View {
     @ObservedObject var settings: AppSettings
     @ObservedObject var layout: OverlayLayout
@@ -295,6 +295,17 @@ struct LyricsPill: View {
         .opacity(settings.widgetOpacity)
     }
 
+    /// The pill's height with synced lines, worked out from the settings the way LyricColumn lays them out
+    /// (a line is about 1.2 × the font size). For drawings too small to measure, like the Position preview.
+    @MainActor static func estimatedHeight(settings: AppSettings, scale k: Double) -> Double {
+        let size = settings.fontSize * k
+        let one = size * 1.2, gap = size * 0.3
+        let rest = one * LyricColumn.small + gap
+        let pad = rest * 0.6
+        let r = Double(settings.visibleLines / 2)
+        return 2 * one + 2 * r * rest + 2 * pad + 2 * 14 * k
+    }
+
     private func font(_ size: Double, _ weight: Font.Weight = .regular) -> Font {
         settings.fontFamily.isEmpty ? .system(size: size, weight: weight) : .custom(settings.fontFamily, size: size).weight(weight)
     }
@@ -331,14 +342,14 @@ private struct LyricColumn: View {
     @State private var heights: [Int: CGFloat] = [:]
     @State private var oneLine: CGFloat = 0
 
-    private let small = 0.6          // scale of the other lines
+    static let small = 0.6           // scale of the other lines
 
     var body: some View {
         let base = currentIndex ?? -1
         let r = settings.visibleLines / 2
         let one = oneLine > 0 ? oneLine : size * 1.2
         let gap = size * 0.3
-        let rest = one * small + gap                       // a context line's slot
+        let rest = one * Self.small + gap                       // a context line's slot
         let pad = rest * 0.6                               // fade-out margin above and below
         let height = 2 * one + 2 * Double(r) * rest + 2 * pad  // room for a current line wrapped to 2 lines
         let ax = settings.lyricsAlignment.unitX
@@ -352,14 +363,14 @@ private struct LyricColumn: View {
             ForEach(base - r - 1...base + r + 1, id: \.self) { i in
                 let d = i - base
                 let y: Double = d == 0 ? curTop
-                    : d > 0 ? curTop + h(base) + gap + (base + 1..<i).reduce(0) { $0 + h($1) * small + gap }
-                    : curTop - (i..<base).reduce(0) { $0 + h($1) * small + gap }
+                    : d > 0 ? curTop + h(base) + gap + (base + 1..<i).reduce(0) { $0 + h($1) * Self.small + gap }
+                    : curTop - (i..<base).reduce(0) { $0 + h($1) * Self.small + gap }
                 let text = lines.indices.contains(i) ? lines[i].text : ""
                 Text(text.isEmpty ? (d == 0 ? "♪" : " ") : text)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: Alignment(horizontal: settings.lyricsAlignment.horizontal, vertical: .top))
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { heights[i] = $0 }
-                    .scaleEffect(d == 0 ? 1 : small, anchor: UnitPoint(x: ax, y: 0))
+                    .scaleEffect(d == 0 ? 1 : Self.small, anchor: UnitPoint(x: ax, y: 0))
                     .opacity(d == 0 ? 1 : abs(d) == 1 ? 0.5 : abs(d) <= r ? 0.25 : 0)
                     .blur(radius: d == 0 ? 0 : blur)
                     .offset(y: y)

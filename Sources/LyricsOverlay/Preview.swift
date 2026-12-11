@@ -40,41 +40,45 @@ struct PreviewHeader: View {
     @EnvironmentObject private var settings: AppSettings
     @EnvironmentObject private var model: LyricsModel
     @EnvironmentObject private var activity: PreviewActivity
-    @AppStorage("previewLightBackdrop") private var light = false
     @State private var tick = 0
     /// Height of the lyrics pill at drawing scale 1, measured, for fitting it in the banner.
     @State private var unitHeight: CGFloat = 0
-    @StateObject private var miniLayout = OverlayLayout()
 
-    static let height: CGFloat = 200
+    /// Position draws a whole display, so it gets more room.
+    private var height: CGFloat { kind == .position ? 260 : 200 }
+    /// "light", "dark", or "" to follow the window's appearance.
+    @AppStorage("previewBackdrop") private var backdropChoice = ""
+    @Environment(\.colorScheme) private var colorScheme
+    private var light: Bool { backdropChoice.isEmpty ? colorScheme == .light : backdropChoice == "light" }
 
     var body: some View {
         GeometryReader { geo in
             ZStack {
-                backdrop
+                neutralBackdrop
                 switch kind {
-                case .position: miniScreen(in: geo.size)
+                case .position: PositionPreview(light: light)
                 default: lyrics(in: geo.size)
                 }
             }
             .frame(width: geo.size.width, height: geo.size.height)
         }
-        .frame(height: Self.height)
+        .frame(height: height)
         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Preview of the lyrics overlay")
-        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(.white.opacity(0.1)))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
+            .strokeBorder(light ? .black.opacity(0.08) : .white.opacity(0.1)))
         .overlay(alignment: .top) {
             Text("Preview")
                 .font(.caption.weight(.semibold))
-                .foregroundStyle(.white.opacity(0.8))
-                .shadow(color: .black.opacity(0.3), radius: 2)
+                .foregroundStyle(light ? .black.opacity(0.55) : .white.opacity(0.7))
                 .padding(.top, 8)
         }
         .overlay(alignment: .topTrailing) { backdropToggle.padding(8) }
         .task(id: activity.isVisible) {
             // One timer for the demo lines and the behavior demo, only while the window is on screen.
-            guard activity.isVisible else { return }
+            // Position has no running animations: its lyrics only change with the real track.
+            guard activity.isVisible, kind != .position else { return }
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: UInt64(DemoLyrics.step * 1e9))
                 if Task.isCancelled { break }
@@ -85,27 +89,16 @@ struct PreviewHeader: View {
 
     // MARK: Backdrop
 
-    /// A softly blurred gradient of the current palette, dimmed (or lightened) like a wallpaper.
-    private var backdrop: some View {
-        let c = settings.baseColors(album: model.palette)
-        let at = { (i: Int) in c[i % c.count] }
-        // Overlapping soft gradients rather than a blur: blurring a gradient costs GPU time on every
-        // redraw and leaves dark, blocky edges.
-        return ZStack {
-            LinearGradient(colors: [at(0), at(1)], startPoint: .topLeading, endPoint: .bottomTrailing)
-            RadialGradient(stops: [.init(color: at(2), location: 0), .init(color: at(2).opacity(0.5), location: 0.45),
-                                   .init(color: at(2).opacity(0), location: 1)],
-                           center: UnitPoint(x: 0.1, y: 0.9), startRadius: 0, endRadius: 360)
-            RadialGradient(stops: [.init(color: at(3), location: 0), .init(color: at(3).opacity(0.5), location: 0.45),
-                                   .init(color: at(3).opacity(0), location: 1)],
-                           center: UnitPoint(x: 0.9, y: 0.1), startRadius: 0, endRadius: 340)
-        }
-        .overlay(light ? Color.white.opacity(0.45) : Color.black.opacity(0.35))
-        .animation(.easeInOut(duration: 0.4), value: light)
+    /// A plain gray surface, dark or light, so the lyrics are judged on their own (and stay readable
+    /// over both). Light is a mid-light gray: white text on near-white would only show the shadow.
+    private var neutralBackdrop: some View {
+        LinearGradient(colors: light ? [Color(white: 0.80), Color(white: 0.72)] : [Color(white: 0.20), Color(white: 0.13)],
+                       startPoint: .top, endPoint: .bottom)
+            .animation(.easeInOut(duration: 0.3), value: light)
     }
 
     private var backdropToggle: some View {
-        Picker("Backdrop", selection: $light) {
+        Picker("Backdrop", selection: Binding(get: { light }, set: { backdropChoice = $0 ? "light" : "dark" })) {
             Image(systemName: "moon.fill").help("Dark backdrop").tag(false)
             Image(systemName: "sun.max.fill").help("Light backdrop").tag(true)
         }
@@ -175,8 +168,7 @@ struct PreviewHeader: View {
                     .help("The preview is drawn smaller than the overlay. Scale \(Int((settings.scale * 100).rounded()))%.")
             }
             .font(.caption2)
-            .foregroundStyle(.white.opacity(0.75))
-            .shadow(color: .black.opacity(0.35), radius: 2)
+            .foregroundStyle(light ? .black.opacity(0.55) : .white.opacity(0.7))
             .padding(.horizontal, 12)
             .padding(.bottom, 8)
         }
@@ -197,74 +189,9 @@ struct PreviewHeader: View {
             .id(drag)
     }
 
-    // MARK: Position
-
-    /// The chosen display drawn small, with a menu bar and the lyrics at their saved position.
-    private func miniScreen(in size: CGSize) -> some View {
-        let screen = Self.targetScreen(settings.displayID)
-        let frame = screen?.frame ?? CGRect(x: 0, y: 0, width: 1512, height: 982)
-        let visible = screen?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1512, height: 949)
-        let fit = min((size.width - 48) / frame.width, (size.height - 64) / frame.height)
-        let menuBar = max(2, (frame.maxY - visible.maxY) * fit)
-        let c = settings.baseColors(album: model.palette)
-
-        return VStack(spacing: 6) {
-            Spacer(minLength: 0)
-            ZStack(alignment: .topLeading) {
-                LinearGradient(colors: [c[0 % c.count], c[1 % c.count], c[2 % c.count]],
-                               startPoint: .topLeading, endPoint: .bottomTrailing)
-                    .overlay(Color.black.opacity(light ? 0.05 : 0.35))
-                Rectangle().fill(.white.opacity(0.35)).frame(height: menuBar)
-                OverlayView(settings: settings, layout: miniLayout, content: content, albumPalette: model.palette,
-                            fit: fit, draggable: true, haloPaused: !activity.isVisible)
-                    .frame(width: visible.width * fit, height: visible.height * fit)
-                    .offset(x: (visible.minX - frame.minX) * fit, y: (frame.maxY - visible.maxY) * fit)
-            }
-            .frame(width: frame.width * fit, height: frame.height * fit)
-            .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).strokeBorder(.black.opacity(0.5), lineWidth: 1.5))
-            .shadow(color: .black.opacity(0.35), radius: 6, y: 3)
-            .help("Drag the lyrics to move them")
-            Spacer(minLength: 0)
-            HStack(spacing: 6) {
-                MiniAnchorGrid(selection: settings.positionPreset)
-                Text(settings.positionPreset?.title ?? "Custom position")
-                Spacer()
-                Text(screen?.localizedName ?? "Main display").lineLimit(1)
-            }
-            .font(.caption2)
-            .foregroundStyle(.white.opacity(0.8))
-            .shadow(color: .black.opacity(0.35), radius: 2)
-            .padding(.horizontal, 12)
-            .padding(.bottom, 8)
-        }
-        .padding(.top, 24)
-        .frame(width: size.width, height: size.height)
-    }
-
     static func targetScreen(_ id: UInt32) -> NSScreen? {
         if id != 0, let s = NSScreen.screens.first(where: { $0.displayID == id }) { return s }
         return NSScreen.main ?? NSScreen.screens.first
-    }
-}
-
-/// A tiny 3×3 dot grid showing which position preset is in use, if any.
-private struct MiniAnchorGrid: View {
-    let selection: Anchor?
-
-    var body: some View {
-        let all = Anchor.allCases
-        VStack(spacing: 1.5) {
-            ForEach(0..<3, id: \.self) { r in
-                HStack(spacing: 1.5) {
-                    ForEach(0..<3, id: \.self) { c in
-                        RoundedRectangle(cornerRadius: 1)
-                            .fill(selection == all[r * 3 + c] ? Color.white : Color.white.opacity(0.3))
-                            .frame(width: 5, height: 3.5)
-                    }
-                }
-            }
-        }
     }
 }
 
