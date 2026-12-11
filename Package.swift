@@ -5,6 +5,7 @@ let package = Package(
     name: "LyricsOverlay",
     platforms: [.macOS(.v13)],
     targets: [
-        .executableTarget(name: "LyricsOverlay", path: "Sources/LyricsOverlay")
+        .executableTarget(name: "LyricsOverlay", path: "Sources/LyricsOverlay"),
+        .testTarget(name: "LyricsOverlayTests", dependencies: ["LyricsOverlay"], path: "Tests/LyricsOverlayTests")
     ]
 )

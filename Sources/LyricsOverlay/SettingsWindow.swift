@@ -244,7 +244,8 @@ private struct SizePane: View {
 private struct TextPane: View {
     @ObservedObject var settings: AppSettings
     @State private var showFonts = false
-    @State private var imported: [URL] = FontLibrary.files()
+    /// Imported font files and the families in each, read once rather than on every redraw.
+    @State private var imported = Self.importedFonts()
     @State private var fontError: String?
 
     var body: some View {
@@ -316,8 +317,8 @@ private struct TextPane: View {
             }
 
             Section {
-                ForEach(imported, id: \.self) { url in
-                    let fams = FontLibrary.families(in: url)
+                ForEach(imported, id: \.url) { font in
+                    let url = font.url, fams = font.families
                     HStack {
                         Text(fams.joined(separator: ", "))
                             .font(fams.first.map { .custom($0, size: 13) } ?? .body)
@@ -361,7 +362,7 @@ private struct TextPane: View {
         for url in panel.urls {
             do { last = try FontLibrary.importFont(url) ?? last } catch { fontError = error.localizedDescription }
         }
-        imported = FontLibrary.files()
+        imported = Self.importedFonts()
         if let last { settings.fontFamily = last }
     }
 
@@ -373,7 +374,13 @@ private struct TextPane: View {
         } catch {
             fontError = error.localizedDescription
         }
-        imported = FontLibrary.files()
+        imported = Self.importedFonts()
+    }
+
+    private struct ImportedFont { let url: URL; let families: [String] }
+
+    private static func importedFonts() -> [ImportedFont] {
+        FontLibrary.files().map { ImportedFont(url: $0, families: FontLibrary.families(in: $0)) }
     }
 }
 

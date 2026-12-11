@@ -5,7 +5,6 @@ import SwiftUI
 enum Palette {
     /// Cotton Candy: the default preset, and the custom colors' defaults.
     static let fallbackHex = ["#7C86E6", "#D9A43A", "#D2669B", "#B8404A"]
-    static let fallback: [Color] = fallbackHex.compactMap(color(hex:))
 
     struct Preset: Identifiable {
         let id: String

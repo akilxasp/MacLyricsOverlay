@@ -63,9 +63,7 @@ final class OverlayWindowController: NSObject {
             .store(in: &cancellables)
 
         // Only the lyrics pill should catch the mouse; everywhere else clicks fall through.
-        hitTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 30, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.updateMouseHandling() }
-        }
+        hitTimer = LyricsModel.commonTimer(1.0 / 30) { [weak self] in self?.updateMouseHandling() }
 
         coverScreen()
         applySettings()

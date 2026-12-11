@@ -27,31 +27,41 @@ final class NowPlayingReader {
     private static let spotifyBundle = "com.spotify.client"
 
     private lazy var musicScript = NSAppleScript(source: """
+        with timeout of 2 seconds
         tell application "Music"
             set ps to player state as string
             if ps is not "playing" and ps is not "paused" then return {"stopped"}
             set t to current track
             return {ps, name of t, artist of t, album of t, duration of t, player position, persistent ID of t}
         end tell
+        end timeout
         """)
 
     private lazy var spotifyScript = NSAppleScript(source: """
+        with timeout of 2 seconds
         tell application "Spotify"
             set ps to player state as string
             if ps is not "playing" and ps is not "paused" then return {"stopped"}
             set t to current track
             return {ps, name of t, artist of t, album of t, (duration of t) / 1000, player position, id of t}
         end tell
+        end timeout
         """)
 
-    private lazy var musicArtScript = NSAppleScript(source: "tell application \"Music\" to get data of artwork 1 of current track")
-    private lazy var spotifyArtScript = NSAppleScript(source: "tell application \"Spotify\" to get artwork url of current track")
+    private lazy var musicArtScript = Self.script("tell application \"Music\" to get data of artwork 1 of current track")
+    private lazy var spotifyArtScript = Self.script("tell application \"Spotify\" to get artwork url of current track")
 
     private(set) var lastError: String?
 
     enum Artwork { case data(Data), url(URL) }
 
-    private lazy var musicArtCountScript = NSAppleScript(source: "tell application \"Music\" to get count of artworks of current track")
+    private lazy var musicArtCountScript = Self.script("tell application \"Music\" to get count of artworks of current track")
+
+    /// These scripts run on the main thread. AppleScript waits up to 2 minutes for an app that doesn't
+    /// answer, which would freeze the whole app, so each one gives up after 2 seconds.
+    private static func script(_ line: String) -> NSAppleScript? {
+        NSAppleScript(source: "with timeout of 2 seconds\n\(line)\nend timeout")
+    }
 
     /// Artwork of the current track: image data from Music, an image URL from Spotify. Without one,
     /// a note on why: "no artwork" means the track has none at all (streamed Music tracks, radio).
@@ -76,6 +86,7 @@ final class NowPlayingReader {
     }
 
     func read() -> PlaybackState? {
+        lastError = nil     // an error from any player this round is kept, even if another one answers
         var states: [PlaybackState] = []
         if isRunning(Self.musicBundle), let s = run(musicScript, source: "Music") { states.append(s) }
         if isRunning(Self.spotifyBundle), let s = run(spotifyScript, source: "Spotify") { states.append(s) }
@@ -95,7 +106,6 @@ final class NowPlayingReader {
             lastError = (err[NSAppleScript.errorMessage] as? String) ?? "AppleScript error"
             return nil
         }
-        lastError = nil
         guard result.numberOfItems >= 7,
               let state = result.atIndex(1)?.stringValue,
               let title = result.atIndex(2)?.stringValue else { return nil }
