@@ -13,6 +13,8 @@
 
 ### [⬇︎ Download for macOS](https://github.com/akilxasp/MacLyricsOverlay/releases/latest)
 
+<img src="docs/hero.gif" width="720" alt="Lyrics Overlay showing synced lyrics scrolling over an animated Halo glow">
+
 </div>
 
 ---
@@ -60,6 +62,28 @@ Use any installed font or import your own. Set alignment, weight, size and a Fig
 ### 🎛 Stays out of your way
 Click-through mode, hide when idle, launch at login, and very low CPU use.
 
+</td>
+</tr>
+</table>
+
+---
+
+## Screenshots
+
+<p align="center">
+  <img src="docs/halo-presets.png" alt="Six Halo looks: colors from album art, Aurora Borealis, Ocean, Sunset, Lavender Haze and Neon">
+  <br><sub>Halo colors from the album art, or one of the built-in presets</sub>
+</p>
+
+<table>
+<tr>
+<td width="50%" align="center" valign="top">
+<img src="docs/solid.png" alt="Lyrics on the Solid rounded background"><br>
+<sub>Solid style, for a minimal look</sub>
+</td>
+<td width="50%" align="center" valign="top">
+<img src="docs/settings.png" alt="The Settings window on the Background pane"><br>
+<sub>Settings, with a sidebar and Reset to Defaults on every pane</sub>
 </td>
 </tr>
 </table>
