@@ -2,9 +2,9 @@
 
 <img src="docs/icon.png" width="128" height="128" alt="Lyrics Overlay icon">
 
-# Lyrics Overlay
+# Lyrics Overlay for Mac
 
-**Synced lyrics for whatever you're playing, floating right on your Mac's screen.**
+**Floating desktop lyrics for macOS, synced to Apple Music and Spotify.**
 
 [![Latest release](https://img.shields.io/github/v/release/akilxasp/MacLyricsOverlay?label=release&color=8a2be2)](https://github.com/akilxasp/MacLyricsOverlay/releases/latest)
 [![macOS 13+](https://img.shields.io/badge/macOS-13%2B-black?logo=apple)](#requirements)
@@ -20,7 +20,7 @@
 
 ---
 
-Lyrics Overlay is a lightweight menu bar app that shows **time-synced lyrics** for the song playing in **Apple Music** (or Spotify) as a beautiful floating overlay. It stays on top of your windows, follows you across Spaces and full-screen apps, and can be styled to look exactly the way you want.
+Lyrics Overlay is a free, lightweight macOS menu bar app that shows **live, time-synced lyrics** for the song now playing in **Apple Music** or **Spotify**. The lyrics float on your desktop in an always-on-top overlay that follows you across Spaces and full-screen apps, and can be styled to look exactly the way you want.
 
 <table>
 <tr>
@@ -149,6 +149,18 @@ Click-through mode, hide when idle, launch at login, and very low CPU use.
 ---
 
 ## FAQ
+
+<details>
+<summary><b>Does it work with Spotify?</b></summary>
+
+Yes. Lyrics Overlay shows synced lyrics for the Spotify desktop app on Mac as well as Apple Music. It doesn't detect music playing in a web browser.
+</details>
+
+<details>
+<summary><b>Can I show lyrics on top of full-screen apps?</b></summary>
+
+Yes. The lyrics overlay appears on every Space and over full-screen apps. Turn on **Click-through** if you want to keep working with the app underneath.
+</details>
 
 <details>
 <summary><b>macOS says the app "can't be opened" or is from an unidentified developer</b></summary>
