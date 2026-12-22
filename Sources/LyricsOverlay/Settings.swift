@@ -74,8 +74,6 @@ enum BackgroundStyle: String, CaseIterable, Identifiable {
     }
     /// Halo and ASCII are both glows behind the lyrics and share the Halo settings.
     var isGlow: Bool { self != .solid }
-    /// "blob" was the halo's name during 0.1.1 development.
-    init?(saved: String?) { self.init(rawValue: saved == "blob" ? "halo" : saved ?? "") }
 }
 
 enum HaloColorSource: String, CaseIterable, Identifiable {
@@ -194,12 +192,6 @@ final class AppSettings: ObservableObject {
     var onScaleChange: ((Double, Double) -> Void)?
 
     init() {
-        // One-time move of settings from the old bundle ID (local.lyricsoverlay).
-        if d.object(forKey: "hasLaunched") == nil, let old = UserDefaults(suiteName: "local.lyricsoverlay") {
-            for k in Array(Self.defaultValues.keys) + ["hasLaunched"] {
-                if let v = old.object(forKey: k) { d.set(v, forKey: k) }
-            }
-        }
         d.register(defaults: Self.defaultValues)
         isFirstLaunch = !d.bool(forKey: "hasLaunched")
         d.set(true, forKey: "hasLaunched")
@@ -229,11 +221,7 @@ final class AppSettings: ObservableObject {
         lyricsOffset = d.double(forKey: "lyricsOffset")
         fontFamily = d.string(forKey: "fontFamily") ?? ""
         currentLineWeight = FontWeight(rawValue: d.string(forKey: "currentLineWeight") ?? "") ?? .bold
-        // Halo settings were saved as "blob…" during 0.1.1 development.
-        for k in ["Opacity", "Size", "Blur", "Speed"] where d.object(forKey: "halo" + k) == nil {
-            if let v = d.object(forKey: "blob" + k) { d.set(v, forKey: "halo" + k) }
-        }
-        backgroundStyle = BackgroundStyle(saved: d.string(forKey: "backgroundStyle")) ?? .solid
+        backgroundStyle = BackgroundStyle(rawValue: d.string(forKey: "backgroundStyle") ?? "") ?? .solid
         haloOpacity = d.double(forKey: "haloOpacity")
         haloSize = d.double(forKey: "haloSize")
         haloBlur = d.double(forKey: "haloBlur")
@@ -312,5 +300,23 @@ final class AppSettings: ObservableObject {
         } else if status == .enabled {
             launchNote = nil
         }
+    }
+}
+
+extension AppSettings {
+    /// The palette the halo starts from: album colors, a preset or the custom colors.
+    func baseColors(album: [Color]?) -> [Color] {
+        let base: [Color]
+        switch haloColorSource {
+        case .album: base = album ?? Palette.preset(haloPreset).colors
+        case .preset: base = Palette.preset(haloPreset).colors
+        case .custom: base = haloCustomColors.compactMap(Palette.color(hex:))
+        }
+        return base.isEmpty ? Palette.preset(haloPreset).colors : base
+    }
+
+    /// The halo's colors after brightness and contrast.
+    func haloColors(album: [Color]?) -> [Color] {
+        Palette.adjust(baseColors(album: album), brightness: haloBrightness, contrast: haloContrast)
     }
 }
