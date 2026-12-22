@@ -110,6 +110,7 @@ Click-through mode, hide when idle, launch at login, and very low CPU use.
 - Colors **sampled from the album art**, including streamed Apple Music tracks
 - **8 presets:** Cotton Candy · Aurora Borealis · Ocean · Sunset · Ember · Lavender Haze · Forest · Neon
 - Or choose **your own four colors**
+- **ASCII style:** the same glow drawn as a grid of small glowing glyphs (squares, plus signs, bars and dots), with its own glyph size control
 - **Brightness, contrast, size, blur and speed** controls
 - Prefer something minimal? Switch to a **solid** rounded background
 

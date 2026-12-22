@@ -7,6 +7,9 @@ final class SettingsWindowController {
     private var window: NSWindow?
     private let settings: AppSettings
     private let model: LyricsModel
+    /// Lets the previews pause while the window is closed, minimized or covered.
+    private let activity = PreviewActivity()
+    private var observers: [NSObjectProtocol] = []
 
     init(settings: AppSettings, model: LyricsModel) {
         self.settings = settings
@@ -22,7 +25,7 @@ final class SettingsWindowController {
             sidebar.minimumThickness = 180
             sidebar.maximumThickness = 240
             sidebar.canCollapse = false
-            let detail = NSHostingController(rootView: SettingsDetail(settings: settings, model: model) { [weak self] title in
+            let detail = NSHostingController(rootView: SettingsDetail(settings: settings, model: model, activity: activity) { [weak self] title in
                 self?.window?.title = title
             })
             detail.sizingOptions = [.minSize]
@@ -35,15 +38,24 @@ final class SettingsWindowController {
             w.toolbarStyle = .unified
             w.isReleasedWhenClosed = false
             w.title = (UserDefaults.standard.string(forKey: "settingsPane").flatMap(SettingsPane.init) ?? .nowPlaying).title
-            w.contentMinSize = NSSize(width: 640, height: 440)
-            w.setContentSize(NSSize(width: 720, height: 560))
+            w.contentMinSize = NSSize(width: 660, height: 560)
+            w.setContentSize(NSSize(width: 760, height: 680))
             w.setFrameAutosaveName("LyricsOverlaySettingsWindow")   // new name: the old one-column frame was 500×760
             if !w.setFrameUsingName("LyricsOverlaySettingsWindow") { w.center() }
             window = w
+            let nc = NotificationCenter.default
+            let activity = activity
+            observers.append(nc.addObserver(forName: NSWindow.didChangeOcclusionStateNotification, object: w, queue: .main) { _ in
+                MainActor.assumeIsolated { activity.isVisible = w.isVisible && w.occlusionState.contains(.visible) }
+            })
+            observers.append(nc.addObserver(forName: NSWindow.willCloseNotification, object: w, queue: .main) { _ in
+                MainActor.assumeIsolated { activity.isVisible = false }
+            })
         }
         settings.refreshLaunchAtLogin()
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
+        activity.isVisible = true
     }
 }
 
@@ -115,12 +127,16 @@ struct SettingsSidebar: View {
 struct SettingsDetail: View {
     @ObservedObject var settings: AppSettings
     @ObservedObject var model: LyricsModel
+    let activity: PreviewActivity
     let setTitle: (String) -> Void
     @AppStorage("settingsPane") private var pane: SettingsPane = .nowPlaying
 
     var body: some View {
         detail
-            .frame(minWidth: 440, minHeight: 440)
+            .environmentObject(settings)
+            .environmentObject(model)
+            .environmentObject(activity)
+            .frame(minWidth: 460, minHeight: 500)
             .onAppear { setTitle(pane.title) }
             .onChange(of: pane) { setTitle($0.title) }
     }
@@ -146,6 +162,7 @@ private struct NowPlayingPane: View {
     @ObservedObject var model: LyricsModel
 
     var body: some View {
+        WithPreview(.lyrics) {
         Form {
             Section {
                 LabeledContent("Track", value: model.track.map { "\($0.title) — \($0.artist)" } ?? "Nothing playing")
@@ -158,6 +175,7 @@ private struct NowPlayingPane: View {
             }
         }
         .formStyle(.grouped)
+        }
     }
 }
 
@@ -165,6 +183,7 @@ private struct OverlayPane: View {
     @ObservedObject var settings: AppSettings
 
     var body: some View {
+        WithPreview(.overlay) {
         Form {
             ResettableSection("Overlay", onReset: { settings.reset(.overlay) }) {
                 Toggle("Show lyrics overlay", isOn: $settings.showOverlay)
@@ -180,6 +199,7 @@ private struct OverlayPane: View {
             }
         }
         .formStyle(.grouped)
+        }
     }
 }
 
@@ -188,6 +208,7 @@ private struct PositionPane: View {
     @State private var screens: [ScreenInfo] = []
 
     var body: some View {
+        WithPreview(.position) {
         Form {
             ResettableSection("Position", onReset: { settings.reset(.position) }) {
                 Picker("Display", selection: $settings.displayID) {
@@ -210,6 +231,7 @@ private struct PositionPane: View {
             }
         }
         .formStyle(.grouped)
+        }
         .onAppear { screens = ScreenInfo.all() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)) { _ in
             screens = ScreenInfo.all()
@@ -221,6 +243,7 @@ private struct SizePane: View {
     @ObservedObject var settings: AppSettings
 
     var body: some View {
+        WithPreview(.lyrics) {
         Form {
             ResettableSection("Size", onReset: { settings.reset(.size) }) {
                 SliderRow(title: "Scale", value: $settings.scale, range: 0.5...2, step: 0.05,
@@ -238,16 +261,19 @@ private struct SizePane: View {
             }
         }
         .formStyle(.grouped)
+        }
     }
 }
 
 private struct TextPane: View {
     @ObservedObject var settings: AppSettings
     @State private var showFonts = false
-    @State private var imported: [URL] = FontLibrary.files()
+    /// Imported font files and the families in each, read once rather than on every redraw.
+    @State private var imported = Self.importedFonts()
     @State private var fontError: String?
 
     var body: some View {
+        WithPreview(.lyrics) {
         Form {
             ResettableSection("Text", onReset: { settings.reset(.text) }) {
                 LabeledContent("Font") {
@@ -316,8 +342,8 @@ private struct TextPane: View {
             }
 
             Section {
-                ForEach(imported, id: \.self) { url in
-                    let fams = FontLibrary.families(in: url)
+                ForEach(imported, id: \.url) { font in
+                    let url = font.url, fams = font.families
                     HStack {
                         Text(fams.joined(separator: ", "))
                             .font(fams.first.map { .custom($0, size: 13) } ?? .body)
@@ -348,6 +374,7 @@ private struct TextPane: View {
             }
         }
         .formStyle(.grouped)
+        }
     }
 
     private func addFont() {
@@ -361,7 +388,7 @@ private struct TextPane: View {
         for url in panel.urls {
             do { last = try FontLibrary.importFont(url) ?? last } catch { fontError = error.localizedDescription }
         }
-        imported = FontLibrary.files()
+        imported = Self.importedFonts()
         if let last { settings.fontFamily = last }
     }
 
@@ -373,7 +400,13 @@ private struct TextPane: View {
         } catch {
             fontError = error.localizedDescription
         }
-        imported = FontLibrary.files()
+        imported = Self.importedFonts()
+    }
+
+    private struct ImportedFont { let url: URL; let families: [String] }
+
+    private static func importedFonts() -> [ImportedFont] {
+        FontLibrary.files().map { ImportedFont(url: $0, families: FontLibrary.families(in: $0)) }
     }
 }
 
@@ -429,7 +462,9 @@ private struct BackgroundPane: View {
     @ObservedObject var model: LyricsModel
 
     var body: some View {
-        let halo = settings.backgroundStyle == .halo
+        let halo = settings.backgroundStyle.isGlow
+        let ascii = settings.backgroundStyle == .ascii
+        WithPreview(.lyrics) {
         Form {
             ResettableSection("Background", onReset: { settings.reset(.background) }) {
                 Picker("Style", selection: $settings.backgroundStyle) {
@@ -489,17 +524,24 @@ private struct BackgroundPane: View {
                     SliderRow(title: "Size", value: $settings.haloSize, range: 1...3, step: 0.1,
                               format: { String(format: "%.1f×", $0) })
                     SliderRow(title: "Blur", value: $settings.haloBlur, range: 0...80, step: 1, format: { "\(Int($0))" })
+                    if ascii {
+                        SliderRow(title: "Glyph size", value: $settings.asciiGlyphSize, range: 0.5...2, step: 0.05,
+                                  format: { String(format: "%.2f×", $0) })
+                    }
                     SliderRow(title: "Animation speed", value: $settings.haloSpeed, range: 0...3, step: 0.1,
                               format: { $0 == 0 ? "Still" : String(format: "%.1f×", $0) })
                 } header: {
-                    Text("Halo")
+                    Text(ascii ? "ASCII Halo" : "Halo")
                 } footer: {
-                    Text("A soft glow behind the lyrics. Colors are darkened when needed so white text stays readable. When a track has no artwork, the selected preset is used.")
+                    Text(ascii
+                         ? "The halo drawn as a grid of glowing glyphs: squares where it's brightest, then plus signs, bars and dots toward the edge. Blur softens the faint glow behind the grid. When a track has no artwork, the selected preset is used."
+                         : "A soft glow behind the lyrics. Colors are darkened when needed so white text stays readable. When a track has no artwork, the selected preset is used.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
         }
         .formStyle(.grouped)
+        }
     }
 
     private func customColor(_ i: Int) -> Binding<Color> {
@@ -517,6 +559,7 @@ private struct BehaviorPane: View {
     @ObservedObject var settings: AppSettings
 
     var body: some View {
+        WithPreview(.behavior) {
         Form {
             ResettableSection("Behavior", onReset: { settings.reset(.behavior) }) {
                 Toggle("Only show while music is playing", isOn: $settings.hideWhenIdle)
@@ -533,6 +576,7 @@ private struct BehaviorPane: View {
             }
         }
         .formStyle(.grouped)
+        }
     }
 }
 
