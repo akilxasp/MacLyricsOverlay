@@ -59,7 +59,7 @@ final class GlyphHaloView: NSView {
     private static let fps = 12.0
     /// Seconds per loop at speed 1, like the Halo.
     private static let loop = 60.0
-    private static let maxCells = 2000
+    private static let maxCells = 7000
     /// Glow lobes in -1…1 space: size, rest position, Lissajous cycles per loop, phase, strength.
     private static let lobes: [(r: Double, x: Double, y: Double, fx: Double, fy: Double, phase: Double, w: Double)] = [
         (0.46, 0.00, 0.00, 1, 2, 0.0, 0.75), (0.34, -0.36, 0.20, 2, 1, 1.7, 0.60),

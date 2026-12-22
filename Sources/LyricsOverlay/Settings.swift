@@ -183,7 +183,7 @@ final class AppSettings: ObservableObject {
         "hideWhenIdle": true, "hideDelay": 5.0, "lyricsOffset": 0.3,
         "fontFamily": "", "currentLineWeight": FontWeight.bold.rawValue,
         "backgroundStyle": BackgroundStyle.solid.rawValue, "haloOpacity": 0.9, "haloSize": 1.6,
-        "haloBlur": 30.0, "asciiGlyphSize": 1.0, "haloSpeed": 1.0, "haloBrightness": 0.0, "haloContrast": 1.0,
+        "haloBlur": 30.0, "asciiGlyphSize": 0.75, "haloSpeed": 1.0, "haloBrightness": 0.0, "haloContrast": 1.0,
         "haloColorSource": HaloColorSource.album.rawValue, "haloCustomColors": Palette.fallbackHex, "haloPreset": "cottonCandy"
     ]
 
