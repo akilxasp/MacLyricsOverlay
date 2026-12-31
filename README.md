@@ -96,6 +96,7 @@ Click-through mode, hide when idle, launch at login, and very low CPU use.
 ### Lyrics
 - Picks up the current song from **Apple Music** automatically, with **Spotify** as a fallback
 - Time-synced lyrics from **LRCLIB**, with the current line highlighted as the song plays
+- **Search Lyrics:** wrong or missing lyrics? Search LRCLIB yourself, compare the results against the playing song and pick one. It's remembered for that song
 - **Lyrics timing** control to nudge the sync earlier or later
 - **Reload Lyrics & Colors** (⌘R) to refresh the current song in one click
 
@@ -164,6 +165,12 @@ Lyrics Overlay needs permission to read what Music is playing. If you declined t
 </details>
 
 <details>
+<summary><b>The lyrics are wrong or out of sync</b></summary>
+
+Choose **Search Lyrics…** (⌘F) from the menu bar, pick a better result and press **Use These Lyrics**. Results marked **Same length** usually fit best. **Use Automatic Match** undoes your pick.
+</details>
+
+<details>
 <summary><b>How do I open Settings?</b></summary>
 
 Click the 🎵 menu bar icon → **Settings…** (⌘,), or just open the app again from Applications or Spotlight.
@@ -185,7 +192,7 @@ Switch to **Click-through** in the menu bar. Clicks then pass straight to the ap
 
 ## Privacy
 
-No accounts, analytics or tracking. To work, Lyrics Overlay sends only the current song's **title, artist, album and length** to **LRCLIB** (for lyrics) and **Apple's iTunes Search API** (for album artwork when Music doesn't provide it). Your settings and imported fonts stay on your Mac.
+No accounts, analytics or tracking. To work, Lyrics Overlay sends only the current song's **title, artist, album and length** to **LRCLIB** (for lyrics) and **Apple's iTunes Search API** (for album artwork when Music doesn't provide it). When you use Search Lyrics, the text you type goes to LRCLIB too. Your settings, picked lyrics and imported fonts stay on your Mac.
 
 ---
 

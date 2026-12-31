@@ -38,9 +38,34 @@ enum LRCParser {
     }
 }
 
+/// One LRCLIB entry.
+struct LyricsRecord: Codable, Identifiable, Equatable, Sendable {
+    let id: Int
+    let trackName: String?
+    let artistName: String?
+    let albumName: String?
+    let duration: Double?
+    let instrumental: Bool?
+    let plainLyrics: String?
+    let syncedLyrics: String?
+
+    var result: LyricsResult {
+        if let s = syncedLyrics, !s.isEmpty {
+            let lines = LRCParser.parse(s)
+            if !lines.isEmpty { return .synced(lines) }
+        }
+        if instrumental == true { return .instrumental }
+        if let p = plainLyrics, !p.isEmpty { return .plain(p) }
+        return .notFound
+    }
+}
+
 /// Free synced lyrics from LRCLIB (https://lrclib.net). No API key needed.
 actor LyricsService {
-    private var cache: [String: LyricsResult] = [:]
+    /// What a track's automatic lookup found, and which LRCLIB entry it came from.
+    struct Match { let result: LyricsResult; var recordID: Int? }
+
+    private var cache: [String: Match] = [:]
     private let session: URLSession = {
         let cfg = URLSessionConfiguration.default
         cfg.httpAdditionalHeaders = ["User-Agent": "LyricsOverlay/0.1 (macOS prototype)"]
@@ -48,42 +73,33 @@ actor LyricsService {
         return URLSession(configuration: cfg)
     }()
 
-    private struct Record: Decodable {
-        let trackName: String?
-        let artistName: String?
-        let duration: Double?
-        let instrumental: Bool?
-        let plainLyrics: String?
-        let syncedLyrics: String?
-    }
-
     func clearCache(for track: Track) { cache[track.artKey] = nil }
 
-    func lyrics(for track: Track) async -> LyricsResult {
+    func lyrics(for track: Track) async -> Match {
         if let hit = cache[track.artKey] { return hit }
         var failed = false
         var record = await exactMatch(track, failed: &failed)
         if record?.syncedLyrics == nil {
             if let found = await search(track, failed: &failed), found.syncedLyrics != nil || record == nil { record = found }
         }
-        let result = convert(record)
-        if case .notFound = result, failed { return .failed }
-        cache[track.artKey] = result
-        return result
+        let match = Match(result: record?.result ?? .notFound, recordID: record?.id)
+        if case .notFound = match.result, failed { return Match(result: .failed) }
+        cache[track.artKey] = match
+        return match
     }
 
-    private func convert(_ r: Record?) -> LyricsResult {
-        guard let r else { return .notFound }
-        if let s = r.syncedLyrics, !s.isEmpty {
-            let lines = LRCParser.parse(s)
-            if !lines.isEmpty { return .synced(lines) }
-        }
-        if r.instrumental == true { return .instrumental }
-        if let p = r.plainLyrics, !p.isEmpty { return .plain(p) }
-        return .notFound
+    /// Entries matching free text (title, artist, album), in LRCLIB's order. nil when the search failed.
+    func search(text: String) async -> [LyricsRecord]? {
+        var c = URLComponents(string: "https://lrclib.net/api/search")!
+        c.queryItems = [.init(name: "q", value: text)]
+        // URLComponents leaves "+" alone, and servers read it as a space.
+        c.percentEncodedQuery = c.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+        var failed = false
+        let list = await fetch(c.url!, as: [LyricsRecord].self, failed: &failed)
+        return failed ? nil : list ?? []
     }
 
-    private func exactMatch(_ t: Track, failed: inout Bool) async -> Record? {
+    private func exactMatch(_ t: Track, failed: inout Bool) async -> LyricsRecord? {
         var c = URLComponents(string: "https://lrclib.net/api/get")!
         c.queryItems = [
             .init(name: "track_name", value: t.title),
@@ -91,17 +107,17 @@ actor LyricsService {
             .init(name: "album_name", value: t.album),
             .init(name: "duration", value: String(Int(t.duration.rounded())))
         ]
-        return await fetch(c.url!, as: Record.self, failed: &failed)
+        return await fetch(c.url!, as: LyricsRecord.self, failed: &failed)
     }
 
     /// Fallback: looser search with cleaned-up title, pick closest duration.
-    private func search(_ t: Track, failed: inout Bool) async -> Record? {
+    private func search(_ t: Track, failed: inout Bool) async -> LyricsRecord? {
         var c = URLComponents(string: "https://lrclib.net/api/search")!
         c.queryItems = [
             .init(name: "track_name", value: Self.cleanTitle(t.title)),
             .init(name: "artist_name", value: t.artist)
         ]
-        guard let list = await fetch(c.url!, as: [Record].self, failed: &failed), !list.isEmpty else { return nil }
+        guard let list = await fetch(c.url!, as: [LyricsRecord].self, failed: &failed), !list.isEmpty else { return nil }
         let synced = list.filter { $0.syncedLyrics != nil }
         let pool = synced.isEmpty ? list : synced
         return pool.min { abs(($0.duration ?? 0) - t.duration) < abs(($1.duration ?? 0) - t.duration) }

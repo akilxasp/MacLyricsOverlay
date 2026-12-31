@@ -7,11 +7,13 @@ final class SettingsWindowController {
     private var window: NSWindow?
     private let settings: AppSettings
     private let model: LyricsModel
+    private let searchLyrics: () -> Void
     /// Lets the previews pause while the window is closed, minimized or covered.
     private let activity = PreviewActivity()
     private var observers: [NSObjectProtocol] = []
 
-    init(settings: AppSettings, model: LyricsModel) {
+    init(settings: AppSettings, model: LyricsModel, searchLyrics: @escaping () -> Void) {
+        self.searchLyrics = searchLyrics
         self.settings = settings
         self.model = model
     }
@@ -25,7 +27,7 @@ final class SettingsWindowController {
             sidebar.minimumThickness = 180
             sidebar.maximumThickness = 240
             sidebar.canCollapse = false
-            let detail = NSHostingController(rootView: SettingsDetail(settings: settings, model: model, activity: activity) { [weak self] title in
+            let detail = NSHostingController(rootView: SettingsDetail(settings: settings, model: model, activity: activity, searchLyrics: searchLyrics) { [weak self] title in
                 self?.window?.title = title
             })
             detail.sizingOptions = [.minSize]
@@ -128,6 +130,7 @@ struct SettingsDetail: View {
     @ObservedObject var settings: AppSettings
     @ObservedObject var model: LyricsModel
     let activity: PreviewActivity
+    let searchLyrics: () -> Void
     let setTitle: (String) -> Void
     @AppStorage("settingsPane") private var pane: SettingsPane = .nowPlaying
 
@@ -143,7 +146,7 @@ struct SettingsDetail: View {
 
     @ViewBuilder private var detail: some View {
         switch pane {
-        case .nowPlaying: NowPlayingPane(settings: settings, model: model)
+        case .nowPlaying: NowPlayingPane(settings: settings, model: model, searchLyrics: searchLyrics)
         case .overlay: OverlayPane(settings: settings)
         case .position: PositionPane(settings: settings)
         case .size: SizePane(settings: settings)
@@ -160,6 +163,12 @@ struct SettingsDetail: View {
 private struct NowPlayingPane: View {
     @ObservedObject var settings: AppSettings
     @ObservedObject var model: LyricsModel
+    let searchLyrics: () -> Void
+
+    private var lyricsSummary: String {
+        let picked = model.track.flatMap(model.chosenRecord) != nil
+        return (model.lines.isEmpty ? model.status : "\(model.lines.count) synced lines") + (picked ? " (picked by you)" : "")
+    }
 
     var body: some View {
         WithPreview(.lyrics) {
@@ -167,11 +176,14 @@ private struct NowPlayingPane: View {
             Section {
                 LabeledContent("Track", value: model.track.map { "\($0.title) — \($0.artist)" } ?? "Nothing playing")
                 LabeledContent("Source", value: model.track?.source ?? "–")
-                LabeledContent("Lyrics", value: model.lines.isEmpty ? model.status : "\(model.lines.count) synced lines")
+                LabeledContent("Lyrics", value: lyricsSummary)
                 LabeledContent("Album colors") {
                     if let p = model.palette { PaletteSwatches(colors: p) } else { Text("No artwork").foregroundStyle(.secondary) }
                 }
-                Button("Reload Lyrics & Colors") { model.reloadLyrics() }.secondaryButton()
+                HStack {
+                    Button("Search Lyrics…", action: searchLyrics).secondaryButton()
+                    Button("Reload Lyrics & Colors") { model.reloadLyrics() }.secondaryButton()
+                }
             }
         }
         .formStyle(.grouped)

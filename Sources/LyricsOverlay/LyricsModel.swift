@@ -14,9 +14,13 @@ final class LyricsModel: ObservableObject {
     /// nil when the track has no artwork; the halo then uses the selected preset.
     @Published private(set) var palette: [Color]?
 
+    /// The LRCLIB entry the current lyrics came from, picked or automatic.
+    @Published private(set) var recordID: Int?
+
     private let settings: AppSettings
+    private let chosen: ChosenLyrics
     private let reader = NowPlayingReader()
-    private let service = LyricsService()
+    let service = LyricsService()
     private var pollTimer: Timer?
     private var tickTimer: Timer?
     private var loadTask: Task<Void, Never>?
@@ -35,8 +39,9 @@ final class LyricsModel: ObservableObject {
     private var basePosition: Double = 0
     private var baseDate = Date()
 
-    init(settings: AppSettings) {
+    init(settings: AppSettings, chosen: ChosenLyrics? = nil) {
         self.settings = settings
+        self.chosen = chosen ?? ChosenLyrics()
     }
 
     func start() {
@@ -64,9 +69,27 @@ final class LyricsModel: ObservableObject {
         }
     }
 
+    // MARK: Lyrics picked by hand
+
+    func chosenRecord(for t: Track) -> LyricsRecord? { chosen[t] }
+
+    /// Uses `record` for the song from now on, or goes back to the automatic match when nil.
+    /// Shown right away if the song is playing. Throws if the choice couldn't be saved to disk.
+    func choose(_ record: LyricsRecord?, for t: Track) throws {
+        defer { if let track, track.songKey == t.songKey { load(track) } }
+        objectWillChange.send()
+        try chosen.set(record, for: t)
+    }
+
     private func poll() {
-        guard let state = reader.read() else {
-            if track != nil { track = nil; lines = []; currentIndex = nil; lyricsKey = nil; loadTask?.cancel() }
+        update(reader.read())
+    }
+
+    /// Takes in what the player reports. Separate from poll() so tests can play a song without a player
+    /// (`artwork: false` keeps them from asking one for album art).
+    func update(_ state: PlaybackState?, artwork: Bool = true) {
+        guard let state else {
+            if track != nil { track = nil; lines = []; currentIndex = nil; recordID = nil; lyricsKey = nil; loadTask?.cancel() }
             status = reader.lastError.map { "Can't read player: \($0)" } ?? "Nothing playing"
             if isPlaying { isPlaying = false }
             return
@@ -81,16 +104,18 @@ final class LyricsModel: ObservableObject {
             lyricsKey = nil
             lines = []
             currentIndex = nil
+            recordID = nil
             status = "Finding lyrics…"
         }
         if state.track != track { track = state.track }
         // A streamed track's duration starts at 0 and fills in a moment later. Searching with 0 picks
         // the shortest version's lyrics, so wait for it (but not forever: radio never gets one).
-        if state.track.artKey != lyricsKey, state.track.duration > 0 || Date().timeIntervalSince(trackSeen) > 3 {
+        // Lyrics picked by hand need no search.
+        if state.track.artKey != lyricsKey, state.track.duration > 0 || chosen[state.track] != nil || Date().timeIntervalSince(trackSeen) > 3 {
             load(state.track)
         }
         // Only a different track restarts the search (not, say, a streamed track's duration filling in).
-        if state.track.artKey != artKey || (resumed && artTask == nil && paletteCache[state.track.artKey] == nil) {
+        if artwork, state.track.artKey != artKey || (resumed && artTask == nil && paletteCache[state.track.artKey] == nil) {
             loadArtwork(state.track)
         }
     }
@@ -99,25 +124,38 @@ final class LyricsModel: ObservableObject {
         loadTask?.cancel()
         let key = t.artKey
         lyricsKey = key
+        if let pick = chosen[t] {
+            show(pick.result, from: pick.id)
+            return
+        }
         lines = []
         currentIndex = nil
+        recordID = nil
         status = "Finding lyrics…"
         loadTask = Task {
-            let result = await service.lyrics(for: t)
+            let match = await service.lyrics(for: t)
             guard !Task.isCancelled, key == self.track?.artKey else { return }
-            switch result {
-            case .synced(let l): lines = l; status = ""
-            case .plain: status = "Only unsynced lyrics found"
-            case .instrumental: status = "♪ Instrumental ♪"
-            case .notFound: status = "No lyrics found"
-            case .failed:
-                status = "Can't reach LRCLIB, retrying…"
+            show(match.result, from: match.recordID)
+            if case .failed = match.result {
                 try? await Task.sleep(nanoseconds: 10_000_000_000)
                 // The next poll looks the lyrics up again.
                 if !Task.isCancelled, lyricsKey == key { lyricsKey = nil }
             }
-            tick()
         }
+    }
+
+    private func show(_ result: LyricsResult, from id: Int?) {
+        lines = []
+        currentIndex = nil
+        recordID = id
+        switch result {
+        case .synced(let l): lines = l; status = ""
+        case .plain: status = "Only unsynced lyrics found"
+        case .instrumental: status = "♪ Instrumental ♪"
+        case .notFound: status = "No lyrics found"
+        case .failed: status = "Can't reach LRCLIB, retrying…"
+        }
+        tick()
     }
 
     /// Music's artwork first, retried with backoff while the track plays (library tracks can take a moment;
@@ -184,9 +222,14 @@ final class LyricsModel: ObservableObject {
 
     private static func ms(_ d: Date) -> String { "\(Int(Date().timeIntervalSince(d) * 1000)) ms" }
 
+    /// Where the song is now for picking a line: the player's position plus the user's timing offset.
+    var lyricsTime: Double {
+        basePosition + (isPlaying ? Date().timeIntervalSince(baseDate) : 0) + settings.lyricsOffset
+    }
+
     private func tick() {
         guard !lines.isEmpty else { return }
-        let now = basePosition + (isPlaying ? Date().timeIntervalSince(baseDate) : 0) + settings.lyricsOffset
+        let now = lyricsTime
         let idx = lines.lastIndex { $0.time <= now }
         if idx != currentIndex { currentIndex = idx }
     }

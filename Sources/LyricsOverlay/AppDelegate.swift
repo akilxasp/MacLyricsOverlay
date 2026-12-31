@@ -6,12 +6,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private lazy var model = LyricsModel(settings: settings)
     private var overlay: OverlayWindowController!
     private var settingsWindow: SettingsWindowController!
+    private var searchWindow: LyricsSearchWindowController!
     private var statusItem: NSStatusItem!
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         FontLibrary.registerAll()
         overlay = OverlayWindowController(model: model, settings: settings)
-        settingsWindow = SettingsWindowController(settings: settings, model: model)
+        searchWindow = LyricsSearchWindowController(model: model)
+        settingsWindow = SettingsWindowController(settings: settings, model: model) { [weak self] in self?.searchWindow.show() }
+        setupMainMenu()
         setupStatusItem()
         model.start()
         if settings.isFirstLaunch { settingsWindow.show() }
@@ -21,6 +24,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         settingsWindow.show()
         return true
+    }
+
+    /// Never visible (the app has no Dock icon), but without it ⌘V, ⌘A, ⌘Z and ⌘W do nothing in the app's windows.
+    private func setupMainMenu() {
+        let file = NSMenu(title: "File")
+        file.addItem(withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        let edit = NSMenu(title: "Edit")
+        edit.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
+        edit.addItem(withTitle: "Redo", action: Selector(("redo:")), keyEquivalent: "Z")
+        edit.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        edit.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        edit.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        let main = NSMenu()
+        main.addItem(submenu("App", NSMenu()))      // macOS always treats the first menu as the app's
+        main.addItem(submenu("File", file))
+        main.addItem(submenu("Edit", edit))
+        NSApp.mainMenu = main
     }
 
     // MARK: Menu bar
@@ -78,6 +99,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         menu.addItem(.separator())
         menu.addItem(item("Launch at Login", #selector(toggleLaunchAtLogin), on: settings.launchAtLogin))
+        menu.addItem(item("Search Lyrics…", #selector(searchLyrics), key: "f"))
         menu.addItem(item("Reload Lyrics & Colors", #selector(reload), key: "r"))
         menu.addItem(item("Settings…", #selector(openSettings), key: ","))
         menu.addItem(.separator())
@@ -135,5 +157,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func pickOpacity(_ sender: NSMenuItem) { settings.widgetOpacity = Double(sender.tag) / 100 }
     @objc private func pickScale(_ sender: NSMenuItem) { settings.scale = Double(sender.tag) / 100 }
     @objc private func reload() { model.reloadLyrics() }
+    @objc private func searchLyrics() { searchWindow.show() }
     @objc private func openSettings() { settingsWindow.show() }
 }
